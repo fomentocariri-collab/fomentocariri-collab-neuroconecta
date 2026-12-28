@@ -1,8 +1,5 @@
 # Publicar o NeuroConecta no Cloudflare
 
-Mesma estrutura do Xilomaps: um Worker (`worker/index.ts`) atende `/api/*` e serve o site compilado em `dist`.
-A diferença é o banco: aqui é Supabase, não Firebase. Por isso não há KV de sessões, que ficam no Supabase.
-
 ## 1. Supabase
 
 1. No [painel](https://supabase.com/dashboard), restaure o projeto ou crie um novo.
