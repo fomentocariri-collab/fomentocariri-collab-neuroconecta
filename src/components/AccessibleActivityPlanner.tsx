@@ -90,10 +90,10 @@ export const AccessibleActivityPlanner: React.FC<AccessibleActivityPlannerProps>
   const [selectedProcesses, setSelectedProcesses] = useState<string[]>(["Compreensão e Interpretação Textual"]);
   const [gradeLevel, setGradeLevel] = useState("5º Ano do Ensino Fundamental");
   const [durationMinutes, setDurationMinutes] = useState(50);
-  const [studentInterests, setStudentInterests] = useState("Jogos de construção (Minecraft), música rítmica e mapas territoriais");
+  const [studentInterests, setStudentInterests] = useState("");
   const [availableResources, setAvailableResources] = useState("Quadro branco, cartolinas, canetas coloridas, copos com água e projetor");
   const [desiredParticipation, setDesiredParticipation] = useState("Produção em duplas ou individual, com opção de desenho esquemático ou colagem");
-  const [observableNeeds, setObservableNeeds] = useState("Sensibilidade a ruído da sala, preferência por instruções visuais passo a passo, cansaço em cópias longas");
+  const [observableNeeds, setObservableNeeds] = useState("");
 
   // Campos DUA e Planejamento
   const [directInstruction, setDirectInstruction] = useState(
@@ -753,6 +753,7 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
                   <label className="block font-bold text-slate-300 mb-1">Necessidades Observáveis:</label>
                   <textarea
                     rows={2}
+                    placeholder="Ex.: prefere instruções visuais, se cansa com cópias longas..."
                     value={observableNeeds}
                     onChange={(e) => setObservableNeeds(e.target.value)}
                     className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:border-teal-500"

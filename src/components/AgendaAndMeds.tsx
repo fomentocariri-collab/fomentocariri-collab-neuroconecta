@@ -22,6 +22,8 @@ import {
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../contexts/AuthContext";
 import { auditService } from "../services/auditService";
+import { usePersonalRecords } from "../services/personalRecords";
+import { localDay, streakOf } from "../utils/streak";
 
 export interface AgendaEvent {
   id: string;
@@ -40,8 +42,8 @@ export interface Medication {
   dosage: string; // ex: "10mg", "1 comprimido"
   time: string; // ex: "08:00"
   frequency: string; // ex: "Diário", "12 em 12h"
-  takenToday: boolean;
-  lastTakenDate?: string;
+  /** Dias em que foi marcado como tomado, AAAA-MM-DD. */
+  takenDates?: string[];
   notes?: string;
 }
 
@@ -51,7 +53,6 @@ export interface AchievementBadge {
   description: string;
   icon: string;
   unlocked: boolean;
-  unlockedDate?: string;
 }
 
 export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true }) => {
@@ -68,22 +69,41 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
   const [newEventNotes, setNewEventNotes] = useState("");
 
   // State: Medications
-  const [meds, setMeds] = useState<Medication[]>([]);
+  const { items: meds, loading: medsLoading, save: saveMed, remove: removeMeds } = usePersonalRecords<Medication>("medication");
+  const today = localDay();
   const [newMedName, setNewMedName] = useState("");
   const [newMedDosage, setNewMedDosage] = useState("");
   const [newMedTime, setNewMedTime] = useState("08:00");
   const [newMedFrequency, setNewMedFrequency] = useState("Diário");
 
-  // State: Gamification
-  const [streakDays, setStreakDays] = useState(3);
-  const [badges, setBadges] = useState<AchievementBadge[]>([
-    { id: "b1", title: "Primeiro Passo", description: "Configurou suas preferências e iniciou sua jornada no aplicativo.", icon: "🌟", unlocked: true, unlockedDate: "01/08/2026" },
-    { id: "b2", title: "Pausa & Autocuidado", description: "Experimentou uma pausa sensorial no seu próprio ritmo.", icon: "🎧", unlocked: true, unlockedDate: "02/08/2026" },
-    { id: "b3", title: "Construção de Rotina", description: "Organizou atividades e etapas no planejador de rotina visual.", icon: "📅", unlocked: true, unlockedDate: "03/08/2026" },
-    { id: "b4", title: "Gestão da Rotina", description: "Personalizou seus horários e lembretes de suporte para o dia a dia.", icon: "🧭", unlocked: false },
-    { id: "b5", title: "Voz & Autonomia", description: "Explorou cartões ou scripts na biblioteca de Comunicação Alternativa (CAA).", icon: "💬", unlocked: false },
-    { id: "b6", title: "Autoconhecimento", description: "Registrou suas preferências sensoriais e formas favoritas de participação.", icon: "🌱", unlocked: false },
+  // Conquistas e sequência saem só do que a pessoa registrou.
+  const { items: moments } = usePersonalRecords<{ id: string; timestamp?: string }>("moment_assessment");
+  const { items: triggers } = usePersonalRecords("sensory_trigger");
+  const [hasRoutine, setHasRoutine] = useState(false);
+  useEffect(() => {
+    if (!user) return setHasRoutine(false);
+    let active = true;
+    supabase
+      .from("routine_tasks")
+      .select("id")
+      .eq("owner_user_id", user.id)
+      .limit(1)
+      .then(({ data }) => active && setHasRoutine(!!data?.length));
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const streakDays = streakOf([
+    ...meds.flatMap((m) => m.takenDates ?? []),
+    ...moments.flatMap((m) => (m.timestamp ? [localDay(new Date(m.timestamp))] : [])),
   ]);
+  const badges: AchievementBadge[] = [
+    { id: "momento", title: "Pausa & Autocuidado", description: "Guardou uma avaliação de como estava no momento.", icon: "🎧", unlocked: moments.length > 0 },
+    { id: "rotina", title: "Construção de Rotina", description: "Colocou atividades na Rotina Visual.", icon: "📅", unlocked: hasRoutine },
+    { id: "agenda", title: "Gestão da Rotina", description: "Cadastrou um compromisso ou um lembrete de medicamento.", icon: "🧭", unlocked: events.length > 0 || meds.length > 0 },
+    { id: "gatilhos", title: "Autoconhecimento", description: "Registrou um gatilho sensorial e o que ajuda.", icon: "🌱", unlocked: triggers.length > 0 },
+  ];
 
   // Load events from Supabase
   const loadEvents = useCallback(async () => {
@@ -127,41 +147,6 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
   useEffect(() => {
     loadEvents();
   }, [loadEvents]);
-
-  // Load medications from localStorage (transient / client preference)
-  useEffect(() => {
-    try {
-      const storedMeds = localStorage.getItem("neuroconecta_medications");
-      if (storedMeds) {
-        const parsed: Medication[] = JSON.parse(storedMeds);
-        const todayStr = new Date().toLocaleDateString("pt-BR");
-        const resetMeds = parsed.map((m) => {
-          if (m.lastTakenDate !== todayStr) {
-            return { ...m, takenToday: false };
-          }
-          return m;
-        });
-        setMeds(resetMeds);
-      } else {
-        const defaultMeds: Medication[] = [
-          { id: "m1", name: "Suplemento de Magnésio & B6", dosage: "1 cápsula", time: "08:00", frequency: "Diário (Manhã)", takenToday: false },
-          { id: "m2", name: "Melatonina", dosage: "3mg", time: "21:30", frequency: "Diário (Noite)", takenToday: false },
-        ];
-        setMeds(defaultMeds);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
-
-  const saveMeds = (updated: Medication[]) => {
-    setMeds(updated);
-    try {
-      localStorage.setItem("neuroconecta_medications", JSON.stringify(updated));
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   // Add Agenda Event directly to Supabase
   const handleAddEvent = async () => {
@@ -266,7 +251,7 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
   };
 
   // Add Medication
-  const handleAddMed = () => {
+  const handleAddMed = async () => {
     if (!newMedName.trim()) return;
     const newM: Medication = {
       id: `med-${Date.now()}`,
@@ -274,39 +259,21 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
       dosage: newMedDosage.trim() || "1 dose",
       time: newMedTime,
       frequency: newMedFrequency,
-      takenToday: false,
+      takenDates: [],
     };
-    saveMeds([...meds, newM]);
+    if (!(await saveMed(newM))) return;
     setNewMedName("");
     setNewMedDosage("");
   };
 
-  const handleToggleMedTaken = (id: string) => {
-    const todayStr = new Date().toLocaleDateString("pt-BR");
-    const updated = meds.map((m) => {
-      if (m.id === id) {
-        const newTaken = !m.takenToday;
-        return {
-          ...m,
-          takenToday: newTaken,
-          lastTakenDate: newTaken ? todayStr : m.lastTakenDate,
-        };
-      }
-      return m;
-    });
-    saveMeds(updated);
-
-    // Unlock badge if all meds taken
-    const allTaken = updated.length > 0 && updated.every((m) => m.takenToday);
-    if (allTaken) {
-      setBadges((prev) =>
-        prev.map((b) => (b.id === "b4" ? { ...b, unlocked: true, unlockedDate: todayStr } : b))
-      );
-    }
+  const handleToggleMedTaken = (m: Medication) => {
+    const others = (m.takenDates ?? []).filter((d) => d !== today);
+    // Um ano basta para a sequência e mantém o registro pequeno.
+    saveMed({ ...m, takenDates: others.length === (m.takenDates ?? []).length ? [...others, today].slice(-366) : others });
   };
 
   const handleDeleteMed = (id: string) => {
-    saveMeds(meds.filter((m) => m.id !== id));
+    removeMeds([id]);
   };
 
   // Export event to .ics format
@@ -359,11 +326,11 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
           isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"
         }`}>
           <div className="p-2 bg-amber-500/10 text-amber-500 rounded-xl border border-amber-500/20">
-            <Flame className="w-6 h-6 animate-bounce" />
+            <Flame className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-[10px] uppercase font-bold text-amber-600 dark:text-amber-400 tracking-wider">Sequência Ativa</span>
-            <div className="text-lg font-extrabold">{streakDays} Dias Seguidos!</div>
+            <span className="text-[10px] uppercase font-bold text-amber-600 dark:text-amber-400 tracking-wider">Dias seguidos com registro</span>
+            <div className="text-lg font-extrabold">{streakDays === 0 ? "Nenhum ainda" : streakDays === 1 ? "1 dia" : `${streakDays} dias`}</div>
           </div>
         </div>
       </div>
@@ -587,27 +554,31 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
               <span>Lembrete de Medicamentos & Suplementos Diários ({meds.length})</span>
             </h3>
 
-            {meds.length === 0 ? (
+            {medsLoading ? null : meds.length === 0 ? (
               <div className={`p-8 text-center border rounded-2xl text-xs sm:text-sm ${
                 isDark ? "bg-slate-900 border-slate-800 text-slate-400" : "bg-white border-slate-200 text-slate-600"
               }`}>
                 Nenhum medicamento cadastrado. Adicione suas medicações e dosagens diárias para acompanhar tomadas.
               </div>
             ) : (
-              meds.map((m) => (
+              meds.map((m) => {
+                const taken = !!m.takenDates?.includes(today);
+                return (
                 <div
                   key={m.id}
                   className={`p-4 rounded-2xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                    m.takenToday
+                    taken
                       ? "bg-emerald-500/10 border-emerald-500/30"
                       : isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <button
-                      onClick={() => handleToggleMedTaken(m.id)}
+                      onClick={() => handleToggleMedTaken(m)}
+                      aria-pressed={taken}
+                      aria-label={taken ? `Desmarcar ${m.name}` : `Marcar ${m.name} como tomado hoje`}
                       className={`p-2.5 rounded-xl transition mt-0.5 ${
-                        m.takenToday
+                        taken
                           ? "bg-emerald-600 text-white shadow"
                           : isDark ? "bg-slate-800 text-slate-400 hover:text-slate-200" : "bg-slate-100 text-slate-600 hover:text-slate-900"
                       }`}
@@ -630,9 +601,9 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
                         <span>Frequência: {m.frequency}</span>
                       </div>
 
-                      {m.takenToday && (
+                      {taken && (
                         <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                          ✓ Tomado hoje ({m.lastTakenDate})
+                          ✓ Tomado hoje
                         </p>
                       )}
                     </div>
@@ -646,7 +617,8 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
 
@@ -756,11 +728,6 @@ export const AgendaAndMeds: React.FC<{ isDark?: boolean }> = ({ isDark = true })
                       {b.unlocked && <Award className="w-4 h-4 text-amber-500 flex-shrink-0" />}
                     </div>
                     <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug">{b.description}</p>
-                    {b.unlockedDate && (
-                      <span className="text-[10px] text-teal-600 dark:text-teal-400 font-mono block">
-                        Conquistado em {b.unlockedDate}
-                      </span>
-                    )}
                   </div>
                 </div>
               ))}

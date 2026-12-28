@@ -483,3 +483,40 @@ SELECT revoke_care_consent(id) FROM my_care_consents() WHERE person_name = 'Outr
 RESET ROLE;
 SELECT pg_temp.eq((SELECT count(*) FROM assisted_people WHERE full_name = 'Outra'), 0::bigint, 'cadastro sem registro sai junto');
 \endif
+
+-- Registros pessoais: cada conta só vê e muda os próprios.
+SET ROLE authenticated;
+SELECT pg_temp.login(:ana);
+INSERT INTO personal_records (owner_user_id, kind, id, data) VALUES (:ana, 'medication', 'med-1', '{"id":"med-1"}');
+SELECT pg_temp.login(:adm);
+SELECT pg_temp.eq((SELECT count(*) FROM personal_records), 0::bigint, 'ler registros de outra conta');
+INSERT INTO personal_records (owner_user_id, kind, id, data) VALUES (:adm, 'medication', 'med-1', '{"id":"med-1","name":"outro"}');
+UPDATE personal_records SET data = '{}' WHERE owner_user_id = :ana;
+DELETE FROM personal_records WHERE owner_user_id = :ana;
+SELECT pg_temp.denied($$INSERT INTO personal_records (owner_user_id, kind, id, data) VALUES ('00000000-0000-0000-0000-00000000000a', 'medication', 'x', '{}')$$, 'gravar registro em nome de outra conta');
+SELECT pg_temp.denied($$UPDATE personal_records SET owner_user_id = '00000000-0000-0000-0000-00000000000a', id = 'y'$$, 'passar registro para outra conta');
+SELECT pg_temp.denied($$INSERT INTO personal_records (owner_user_id, kind, id, person_id, data) VALUES (auth.uid(), 'learning_profile', 'x', gen_random_uuid(), '{}')$$, 'perfil de pessoa que não acompanha');
+SELECT pg_temp.login(:ana);
+SELECT pg_temp.eq((SELECT data->>'id' FROM personal_records), 'med-1', 'registro da dona intacto');
+RESET ROLE;
+SET ROLE anon;
+SELECT pg_temp.denied('SELECT * FROM personal_records', 'ler registros sem login');
+RESET ROLE;
+\if :has_people
+-- Perfil de aprendizagem de menor: só com a autorização do responsável, e sai junto com o cadastro.
+SET ROLE authenticated;
+SELECT pg_temp.login(:psi2);
+SELECT code FROM create_care_invite('Terapeuta Dois') \gset
+SELECT pg_temp.login(:mae);
+SELECT accept_care_invite(:'code', 'Perfil', :'dez', 'pai', '1.0', true);
+SELECT pg_temp.login(:psi2);
+SELECT set_config('t.pf', (SELECT id::text FROM assisted_people WHERE full_name = 'Perfil'), false);
+INSERT INTO personal_records (owner_user_id, kind, id, person_id, data) VALUES (auth.uid(), 'learning_profile', current_setting('t.pf'), current_setting('t.pf')::uuid, '{}');
+SELECT pg_temp.eq((SELECT count(*) FROM personal_records), 1::bigint, 'perfil com autorização');
+SELECT pg_temp.login(:adm);
+SELECT pg_temp.denied($$INSERT INTO personal_records (owner_user_id, kind, id, person_id, data) VALUES (auth.uid(), 'learning_profile', 'x', current_setting('t.pf')::uuid, '{}')$$, 'perfil de pessoa de outro profissional');
+SELECT pg_temp.login(:mae);
+SELECT revoke_care_consent(id) FROM my_care_consents() WHERE person_name = 'Perfil';
+RESET ROLE;
+SELECT pg_temp.eq((SELECT count(*) FROM personal_records WHERE person_id IS NOT NULL), 0::bigint, 'retirar a autorização apaga o perfil de aprendizagem');
+\endif

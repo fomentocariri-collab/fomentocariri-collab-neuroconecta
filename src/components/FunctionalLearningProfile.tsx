@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Sparkles,
   Printer,
@@ -15,9 +15,15 @@ import {
   CheckCircle2,
   FolderPlus,
 } from "lucide-react";
+import { useAccess } from "../contexts/AccessContext";
+import { useAuth } from "../contexts/AuthContext";
+import { assistedPeopleService } from "../services/assistedPeopleService";
+import { usePersonalRecords } from "../services/personalRecords";
 
 export interface FunctionalProfileData {
+  /** "self" para o perfil da própria conta; nos demais, o cadastro da pessoa. */
   id: string;
+  personId?: string;
   studentName: string;
   gradeOrClass: string;
   instructionPreferences: string[];
@@ -70,61 +76,73 @@ const DEFAULT_BARRIERS = [
   "Ambientes com muita movimentação ou portas abertas",
 ];
 
-export const FunctionalLearningProfile: React.FC<{
-  studentName?: string;
-  isDark?: boolean;
-}> = ({ studentName = "Estudante", isDark = true }) => {
-  const [profile, setProfile] = useState<FunctionalProfileData>(() => {
-    try {
-      const stored = localStorage.getItem(`neuroconecta_profile_${studentName}`);
-      if (stored) return JSON.parse(stored);
-    } catch (e) {
-      console.error(e);
-    }
-    return {
-      id: `flp-${Date.now()}`,
-      studentName,
-      gradeOrClass: "Ensino Fundamental II",
-      instructionPreferences: [
-        "Passo a passo fracionado e visível no quadro",
-        "Apoio visual com imagens e esquemas concretos",
-      ],
-      instructionNotes: "Prefere orientações divididas em 2 a 3 passos consecutivos.",
-      expressionModalities: [
-        "Texto convencional escrito ou digitado",
-        "Mapas conceituais e esquemas visuais",
-        "Gravação de áudio ou relato oral guiado",
-      ],
-      expressionNotes: "Apresenta excelente síntese quando pode expressar-se por esquemas visuais ou gravação de voz.",
-      helpfulResources: [
-        "Quadro de rotina visual previsível",
-        "Uso de abafador auricular em momentos com ruído elevado",
-        "Sinal discreto para pausa de descompressão sensorial",
-      ],
-      engagementInterests: "Tecnologia, astronomia, programação em blocos e histórias em quadrinhos.",
-      schoolBarriers: [
-        "Ruído sonoro elevado (recreio, pátio, conversas múltiplas)",
-        "Cópia exaustiva e demorada do quadro",
-      ],
-      whatWorkedHistory: [
-        {
-          date: "14/08",
-          note: "Apresentação em dupla usando slides ilustrados gerou engajamento pleno sem ansiedade.",
-        },
-        {
-          date: "28/08",
-          note: "Roteiro de 4 etapas escrito no canto da lousa evitou interrupções na atividade de matemática.",
-        },
-      ],
-      whatDidNotWork: [
-        {
-          date: "05/08",
-          note: "Cópia direta de texto longo da lousa gerou estresse motor e sobrecarga; preferir folha impressa.",
-        },
-      ],
-      updatedAt: new Date().toLocaleDateString("pt-BR"),
+const blankProfile = (id: string, studentName: string): FunctionalProfileData => ({
+  id,
+  personId: id === "self" ? undefined : id,
+  studentName,
+  gradeOrClass: "",
+  instructionPreferences: [],
+  instructionNotes: "",
+  expressionModalities: [],
+  expressionNotes: "",
+  helpfulResources: [],
+  engagementInterests: "",
+  schoolBarriers: [],
+  whatWorkedHistory: [],
+  whatDidNotWork: [],
+  updatedAt: "",
+});
+
+function registeredPeople(): { id: string; name: string }[] {
+  try {
+    const list = JSON.parse(localStorage.getItem("neuroconecta_global_patients") || "[]");
+    return Array.isArray(list) ? list.filter((p) => p?.id && p?.name) : [];
+  } catch {
+    return [];
+  }
+}
+
+export const FunctionalLearningProfile: React.FC<{ initialPersonId?: string; isDark?: boolean }> = ({
+  initialPersonId,
+  isDark = true,
+}) => {
+  const { user, userProfile } = useAuth();
+  // Quem planeja atividades descreve as pessoas que cadastrou; os demais, a si ou a quem apoiam em casa.
+  const describesOthers = useAccess().can("atividade");
+  const { items, loading, save } = usePersonalRecords<FunctionalProfileData>("learning_profile");
+  // Quem foi cadastrado nesta visita ainda não está na cópia do aparelho.
+  const [fromBank, setFromBank] = useState<{ id: string; name: string }[] | null>(null);
+  useEffect(() => {
+    if (!describesOthers || !user) return setFromBank([]);
+    let active = true;
+    assistedPeopleService
+      .getAssistedPeopleByProfessional(user.id)
+      .then((list) => list.map((p) => ({ id: p.id, name: p.displayName })))
+      .catch(() => [])
+      .then((list) => active && setFromBank(list));
+    return () => {
+      active = false;
     };
-  });
+  }, [describesOthers, user?.id]);
+  const people = useMemo(() => {
+    if (!describesOthers) return [];
+    const known = new Set((fromBank ?? []).map((p) => p.id));
+    const list = [...(fromBank ?? []), ...registeredPeople().filter((p) => !known.has(p.id))];
+    // Versões antigas deixavam preencher sem escolher a pessoa: o que foi escrito continua acessível.
+    return items.some((i) => i.id === "self") ? [...list, { id: "self", name: "Perfil antigo, sem nome" }] : list;
+  }, [describesOthers, fromBank, items]);
+  const [chosen, setChosen] = useState(initialPersonId ?? "");
+  const person = people.find((p) => p.id === chosen) ?? people[0];
+  const recordId = describesOthers ? person?.id : "self";
+  const name = describesOthers ? person?.name ?? "" : userProfile?.preferredName || "Meu perfil";
+
+  const saved = items.find((i) => i.id === recordId);
+  // O que está sendo editado, por pessoa: trocar de pessoa não perde nem mistura o que ainda não foi salvo.
+  const [drafts, setDrafts] = useState<Record<string, FunctionalProfileData>>({});
+  const base = saved ? { ...saved, studentName: name } : blankProfile(recordId ?? "self", name);
+  const profile = drafts[base.id] ?? base;
+  const setProfile = (next: FunctionalProfileData | ((prev: FunctionalProfileData) => FunctionalProfileData)) =>
+    setDrafts((prev) => ({ ...prev, [base.id]: typeof next === "function" ? next(prev[base.id] ?? base) : next }));
 
   const [copied, setCopied] = useState(false);
   const [savedStatus, setSavedStatus] = useState(false);
@@ -140,19 +158,12 @@ export const FunctionalLearningProfile: React.FC<{
     });
   };
 
-  const handleSave = () => {
-    const updated = {
-      ...profile,
-      updatedAt: new Date().toLocaleDateString("pt-BR"),
-    };
-    setProfile(updated);
-    try {
-      localStorage.setItem(`neuroconecta_profile_${studentName}`, JSON.stringify(updated));
-      setSavedStatus(true);
-      setTimeout(() => setSavedStatus(false), 2500);
-    } catch (err) {
-      console.error(err);
-    }
+  const handleSave = async () => {
+    const updated = { ...profile, updatedAt: new Date().toLocaleDateString("pt-BR") };
+    if (!(await save(updated))) return; // o aviso já está na tela e a edição continua aberta
+    setDrafts(({ [updated.id]: _done, ...rest }) => rest);
+    setSavedStatus(true);
+    setTimeout(() => setSavedStatus(false), 2500);
   };
 
   const handleAddWhatWorked = (e: React.FormEvent) => {
@@ -190,8 +201,8 @@ NEUROCONECTA • SUPORTE À INCLUSÃO ESCOLAR
 (Documento Pedagógico - Sem Centralidade no Diagnóstico)
 =====================================================
 Estudante: ${profile.studentName}
-Turma / Ano: ${profile.gradeOrClass}
-Data de Atualização: ${profile.updatedAt}
+Turma / Ano: ${profile.gradeOrClass || "Não informada"}
+Data de Atualização: ${profile.updatedAt || "Ainda não salvo"}
 
 1. PREFERÊNCIAS DE RECEPÇÃO DE INSTRUÇÃO:
 ${profile.instructionPreferences.map((p) => `• ${p}`).join("\n")}
@@ -250,7 +261,7 @@ Não é diagnóstico médico nem laudo clínico.`;
           <div class="header">
             <span class="badge">Educação Inclusiva & DUA</span>
             <h1>Perfil Funcional de Aprendizagem e Apoio</h1>
-            <p><strong>Estudante:</strong> ${profile.studentName} | <strong>Turma:</strong> ${profile.gradeOrClass} | <strong>Atualizado:</strong> ${profile.updatedAt}</p>
+            <p><strong>Estudante:</strong> ${profile.studentName} | <strong>Turma:</strong> ${profile.gradeOrClass || "Não informada"} | <strong>Atualizado:</strong> ${profile.updatedAt || "Ainda não salvo"}</p>
           </div>
 
           <div class="section">
@@ -299,8 +310,32 @@ Não é diagnóstico médico nem laudo clínico.`;
     printWindow.document.close();
   };
 
+  if (loading || !fromBank) return <p className="p-6 text-sm text-slate-400" role="status">Abrindo o perfil...</p>;
+  if (!recordId) {
+    return (
+      <div className="p-6 rounded-2xl border bg-slate-900 border-slate-800 text-slate-200 text-sm space-y-2">
+        <h2 className="text-lg font-bold">Perfil de Aprendizagem</h2>
+        <p>Para começar, cadastre a pessoa no Planejador de Atividades. Depois ela aparece aqui para você preencher o perfil.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 animate-fadeIn">
+      {people.length > 1 && (
+        <label className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-200">
+          Perfil de:
+          <select
+            value={recordId}
+            onChange={(e) => setChosen(e.target.value)}
+            className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-sm text-slate-100"
+          >
+            {people.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+      )}
       {/* Principle Banner (Item 16 do Adendo) */}
       <div className={`p-4 rounded-2xl border text-xs sm:text-sm leading-relaxed flex items-start gap-3 ${
         isDark ? "bg-teal-950/40 border-teal-800/60 text-teal-200" : "bg-teal-50 border-teal-200 text-teal-900"
@@ -308,7 +343,7 @@ Não é diagnóstico médico nem laudo clínico.`;
         <ShieldCheck className="w-5 h-5 text-teal-400 flex-shrink-0 mt-0.5" />
         <div className="space-y-1">
           <p className="font-bold">
-            Perfil Funcional de Aprendizagem e Apoio Pedagógico (Item 16 do Adendo):
+            Perfil Funcional de Aprendizagem e Apoio Pedagógico:
           </p>
           <p className="opacity-95 text-xs">
             Esta ferramenta apoia o educador na identificação das <strong>vias de acesso, comunicação e autorregulação</strong> do estudante, mantendo a memória pedagógica viva e evitando repetição de estratégias infrutíferas.
@@ -334,7 +369,8 @@ Não é diagnóstico médico nem laudo clínico.`;
             </span>
           </div>
           <p className="text-xs text-slate-400">
-            Atualizado em: {profile.updatedAt} • Acessibilidade e DUA aplicados ao contexto escolar
+            {saved ? `Salvo em ${saved.updatedAt}` : "Ainda não preenchido"}
+            {drafts[base.id] ? " • Há mudanças que ainda não foram salvas" : ""}
           </p>
         </div>
 
@@ -364,6 +400,17 @@ Não é diagnóstico médico nem laudo clínico.`;
           </button>
         </div>
       </div>
+
+      <label className="block text-xs font-bold text-slate-300 space-y-1">
+        <span>Turma ou ano (opcional):</span>
+        <input
+          type="text"
+          placeholder="Ex.: 6º ano"
+          value={profile.gradeOrClass}
+          onChange={(e) => setProfile({ ...profile, gradeOrClass: e.target.value })}
+          className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-teal-500"
+        />
+      </label>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* 1. Como Prefere Receber Instruções */}
@@ -588,6 +635,7 @@ Não é diagnóstico médico nem laudo clínico.`;
             </form>
 
             <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+              {profile.whatWorkedHistory.length === 0 && <p className="text-[11px] text-slate-400">Nenhum registro ainda.</p>}
               {profile.whatWorkedHistory.map((item, idx) => (
                 <div key={idx} className="p-2 bg-slate-950/60 border border-slate-800 rounded-xl text-[11px] text-slate-300 flex items-start justify-between gap-2">
                   <span><strong>[{item.date}]</strong> {item.note}</span>
@@ -622,6 +670,7 @@ Não é diagnóstico médico nem laudo clínico.`;
             </form>
 
             <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+              {profile.whatDidNotWork.length === 0 && <p className="text-[11px] text-slate-400">Nenhum registro ainda.</p>}
               {profile.whatDidNotWork.map((item, idx) => (
                 <div key={idx} className="p-2 bg-slate-950/60 border border-slate-800 rounded-xl text-[11px] text-slate-300 flex items-start justify-between gap-2">
                   <span><strong>[{item.date}]</strong> {item.note}</span>

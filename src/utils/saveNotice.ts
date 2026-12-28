@@ -29,6 +29,14 @@ export function notifyDeviceOnly(what: string): void {
   });
 }
 
+/** Falhou agora, mas ficou guardado e o app tenta de novo sozinho. */
+export function notifyWaiting(what: string): void {
+  notify({
+    kind: "device",
+    message: `${what}: por enquanto está só neste aparelho. O app envia ao banco quando você abrir esta tela de novo com conexão.`,
+  });
+}
+
 export function notifyStaleRead(what: string): void {
   notify({ kind: "stale", message: `${what}: não foi possível ler do banco agora. O que aparece aqui pode estar incompleto ou desatualizado.` });
 }

@@ -1,7 +1,8 @@
 import { supabase } from "../lib/supabase";
 import { auditService } from "./auditService";
 import { assistedPeopleService } from "./assistedPeopleService";
-import { SavedTestResult, RoutineTask, MoodLogEntry } from "../types";
+import { RoutineTask, MoodLogEntry } from "../types";
+import { withoutSamples } from "../utils/sampleData";
 
 export interface SyncStatus {
   lastSyncTime: string | null;
@@ -30,40 +31,7 @@ export const dataSyncService = {
     let failed = false;
 
     try {
-      // 1. Migrate Test History
-      try {
-        const rawTests = localStorage.getItem("neuroconecta_test_history");
-        if (rawTests) {
-          const tests: SavedTestResult[] = JSON.parse(rawTests);
-          if (Array.isArray(tests) && tests.length > 0) {
-            const rows = tests.map((t) => {
-              const pct = t.maxScore > 0 ? Math.round((t.score / t.maxScore) * 100) : 0;
-              return {
-                id: t.id || `mig_test_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                owner_user_id: authUserId,
-                test_id: t.testId,
-                test_title: t.testTitle,
-                date: t.date,
-                score: t.score,
-                max_score: t.maxScore,
-                interpretation_level: t.interpretationLevel,
-                percentage: pct,
-                source: "legacy_local_import",
-                created_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              };
-            });
-
-            const { error } = await supabase.from("test_history").upsert(rows, { onConflict: "id" });
-            if (!error) {
-              migratedTotal += rows.length;
-            } else failed = true;
-          }
-        }
-      } catch (e) {
-        failed = true;
-        console.warn("Aviso migração test_history:", e);
-      }
+      // Testes, remédios, gatilhos e perfil de aprendizagem sobem por personalRecords.ts, quando a tela abre.
 
       // 2. Migrate Routine Tasks
       try {
@@ -138,8 +106,9 @@ export const dataSyncService = {
       try {
         const rawCaregiver = localStorage.getItem("neuroconecta_caregiver_notes") || localStorage.getItem("neuroconecta_caregiver_logs");
         if (rawCaregiver) {
-          const notes = JSON.parse(rawCaregiver);
-          if (Array.isArray(notes) && notes.length > 0) {
+          const stored = JSON.parse(rawCaregiver);
+          const notes = Array.isArray(stored) ? withoutSamples(stored) : [];
+          if (notes.length > 0) {
             const rows = notes.map((n: any) => ({
               id: n.id || `mig_care_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
               owner_user_id: authUserId,
@@ -223,29 +192,6 @@ export const dataSyncService = {
     if (!authUserId) return;
 
     try {
-      // 1. Fetch Test History
-      const { data: tests, error: errTests } = await supabase
-        .from("test_history")
-        .select("*")
-        .eq("owner_user_id", authUserId)
-        .order("created_at", { ascending: false });
-
-      if (!errTests && tests && tests.length > 0) {
-        const localFormat: SavedTestResult[] = tests.map((row: any) => ({
-          id: row.id,
-          testId: row.test_id,
-          testTitle: row.test_title,
-          date: row.date,
-          score: Number(row.score),
-          maxScore: Number(row.max_score),
-          interpretationLevel: row.interpretation_level,
-          technicalReview: row.interpretation_level || "Resultado registrado.",
-          recommendation: "Consulte o Centro de Testes ou seu profissional de referência para diretrizes personalizadas.",
-        }));
-        localStorage.setItem("neuroconecta_test_history", JSON.stringify(localFormat));
-        localStorage.setItem(`neuroconecta_test_history_${authUserId}`, JSON.stringify(localFormat));
-      }
-
       // 2. Fetch Routine Tasks
       const { data: routines, error: errRoutines } = await supabase
         .from("routine_tasks")

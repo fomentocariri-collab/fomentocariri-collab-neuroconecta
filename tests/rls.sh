@@ -29,11 +29,14 @@ REFUSAL="supabase/migrations/20261229020000_recusa_por_idade.sql"
 # Colunas de Rotina e Agenda e regra do Planejador: também por último.
 PLAN="supabase/migrations/20261229040000_colunas_e_planejador.sql"
 
+# Registros pessoais: tabela nova, depois de todas.
+RECORDS="supabase/migrations/20261229060000_registros_pessoais.sql"
+
 for set in "$D/embutido.sql" "supabase_schema_nca1.sql supabase_schema_nc_hotfix04b2.sql supabase_schema_ncmt1.sql"; do
   sql -c 'drop database if exists t' -c 'create database t' 2>/dev/null
   sql -d t -f tests/rls_supabase_stub.sql
   extra=; [ "$set" = "$D/embutido.sql" ] || extra=$MT
-  for f in $set $MIG $extra $LAST $CHOSEN $CHOSEN $REFUSAL $MIG $extra $LAST $REFUSAL $REFUSAL $PLAN $PLAN; do PGOPTIONS='-c client_min_messages=warning' sql -d t -f "$f" >/dev/null; done
+  for f in $set $MIG $extra $LAST $CHOSEN $CHOSEN $REFUSAL $MIG $extra $LAST $REFUSAL $REFUSAL $PLAN $PLAN $RECORDS $RECORDS; do PGOPTIONS='-c client_min_messages=warning' sql -d t -f "$f" >/dev/null; done
   sql -d t -f tests/rls_test.sql
   echo "ok: $(for f in $set; do basename "$f"; done | tr '\n' ' ')+ migrações"
 done

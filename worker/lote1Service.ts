@@ -202,39 +202,20 @@ export const SensoryRecordsService = {
 async function readPlan(store: RecordStore, subjectId: string): Promise<FunctionalSupportPlan> {
   const saved = await store.get<FunctionalSupportPlan>("functional_plan", subjectKey(subjectId));
   if (saved) return saved;
-  // Plano inicial padrão neuroafirmativo
+  // Plano novo começa em branco: só a pessoa sabe o que vale para ela.
   return {
     id: `plan-${subjectId}`,
     subjectId,
     version: 1,
     updatedAt: now(),
     updatedBy: subjectId,
-    communicationPreferences: [
-      "Prefere instruções diretas, claras e fracionadas por escrito.",
-      "Em momentos de sobrecarga, aceita respostas por cartões de texto, apontamento ou WhatsApp.",
-    ],
-    sensoryOverloadSigns: [
-      "Cobre os ouvidos com as mãos ou abaixa a cabeça.",
-      "Respiração curta ou inquietação motora (stimming aumentado).",
-      "Redução drástica ou cessação espontânea da fala verbal (shutdown).",
-    ],
-    helpfulStrategies: [
-      "Permitir ir ao Cantinho da Calma ou ambiente silencioso sem questionamentos.",
-      "Uso liberado de fones abafadores de ruído.",
-      "Oferecer um copo de água fresca e dar tempo sem cobranças.",
-    ],
-    whatToAvoid: [
-      "Não tocar ou segurar o corpo sem consentimento prévio.",
-      "Não exigir contato visual direto nem respostas imediatas.",
-      "Não tratar a sobrecarga como birra, afronta ou desobediência.",
-    ],
-    transitionAlerts: "Avisar com 5 a 10 minutos de antecedência sobre qualquer mudança de sala, tarefa ou rotina.",
-    breakRequestProtocol: "O aluno/indivíduo pode exibir o cartão de pausa visual ou sinalizar para se retirar temporariamente.",
-    schoolAccommodationsAgreed: [
-      "Tempo adicional de 50% em avaliações escritas.",
-      "Enunciados claros e objetivos em avaliações.",
-      "Assento afastado de portas e caixas de som.",
-    ],
+    communicationPreferences: [],
+    sensoryOverloadSigns: [],
+    helpfulStrategies: [],
+    whatToAvoid: [],
+    transitionAlerts: "",
+    breakRequestProtocol: "",
+    schoolAccommodationsAgreed: [],
     authorizedSupportContacts: [],
   };
 }

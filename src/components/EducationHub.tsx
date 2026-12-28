@@ -280,7 +280,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
       {/* ABA: PERFIL FUNCIONAL DE APRENDIZAGEM & APOIO (ITEM 16 DO ADENDO) */}
       {canProfile && activeTab === "perfil_funcional" && (
         <FunctionalLearningProfile
-          studentName={selectedStudent?.name || "Estudante"}
+          initialPersonId={selectedStudent?.id}
           isDark={isDark}
         />
       )}

@@ -29,6 +29,8 @@ import {
   UserProfile 
 } from "../types";
 import { Lote1Api } from "../services/lote1Client";
+import { withoutSamples } from "../utils/sampleData";
+import { notifyNotSaved } from "../utils/saveNotice";
 
 interface CaregiverHubProps {
   currentSupportLevel?: SupportLevel;
@@ -63,20 +65,14 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
   const [selectedLevelFilter, setSelectedLevelFilter] = useState<string>("todos");
 
   // --- PEI (Plano de Ensino Individualizado) Form State ---
-  const [peiStudentName, setPeiStudentName] = useState(userName || "Aluno(a)");
-  const [peiSchool, setPeiSchool] = useState("Escola Municipal / Colégio de Apoio");
-  const [peiGrade, setPeiGrade] = useState("Ensino Fundamental II / Médio");
-  const [peiTeacher, setPeiTeacher] = useState("Prof. Especialista em AEE");
-  const [peiSensoryNeeds, setPeiSensoryNeeds] = useState("Sensibilidade a ruídos agudos e luzes fluorescentes. Necessita de fones abafadores no recreio e espaço reservado para transições.");
-  const [peiAccommodations, setPeiAccommodations] = useState<string[]>([
-    "Tempo adicional (50% a mais) em avaliações e atividades individuais",
-    "Instruções fornecidas por escrito, fracionadas passo a passo no quadro",
-    "Acesso autorizado ao 'Cantinho da Calma' para autorregulação quando solicitado",
-    "Uso de abafador auricular permitido em aulas com atividades coletivas barulhentas",
-    "Provas com adaptação visual, diagramação espaçada e comandos diretos",
-  ]);
+  const [peiStudentName, setPeiStudentName] = useState("");
+  const [peiSchool, setPeiSchool] = useState("");
+  const [peiGrade, setPeiGrade] = useState("");
+  const [peiTeacher, setPeiTeacher] = useState("");
+  const [peiSensoryNeeds, setPeiSensoryNeeds] = useState("");
+  const [peiAccommodations, setPeiAccommodations] = useState<string[]>([]);
   const [peiNewAccommodation, setPeiNewAccommodation] = useState("");
-  const [peiGoals, setPeiGoals] = useState("1. Ampliar a autonomia no início de tarefas acadêmicas complexas.\n2. Minimizar ansiedade em mudanças de horário com aviso prévio de 5 minutos.\n3. Fomentar interação colaborativa em duplas estruturadas.");
+  const [peiGoals, setPeiGoals] = useState("");
   const [peiStatus, setPeiStatus] = useState<PeiDraftVersion["status"]>("minuta_rascunho");
   const [peiClinicalDiagnosis, setPeiClinicalDiagnosis] = useState("");
   const [showClinicalField, setShowClinicalField] = useState(false);
@@ -91,14 +87,7 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
   const [logs, setLogs] = useState<{ id: string; date: string; note: string; tag: string }[]>(() => {
     try {
       const stored = localStorage.getItem("neuroconecta_caregiver_logs");
-      return stored ? JSON.parse(stored) : [
-        {
-          id: "log-1",
-          date: new Date().toLocaleDateString("pt-BR"),
-          note: "Ótima resposta à rotina visual matinal de café e hidratação.",
-          tag: "Vitória",
-        },
-      ];
+      return stored ? withoutSamples(JSON.parse(stored)) : [];
     } catch {
       return [];
     }
@@ -119,6 +108,7 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
   const loadPeiVersions = async () => {
     const data = await Lote1Api.getPeiVersions(subjectId, profile);
     setPeiVersions(data);
+    return data;
   };
 
   const loadSchoolMessages = async () => {
@@ -153,7 +143,8 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
   };
 
   useEffect(() => {
-    loadPeiVersions();
+    // Abre com a última versão salva; sem nenhuma, o formulário começa em branco.
+    loadPeiVersions().then((versions) => versions[0] && handleRestorePeiVersion(versions[0]));
     loadSchoolMessages();
     loadCaregiverObservations();
   }, [subjectId]);
@@ -214,6 +205,10 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
   };
 
   const handleSavePeiVersion = async () => {
+    if (!peiStudentName.trim()) {
+      notifyNotSaved("PEI", "Escreva o nome do aluno ou da aluna antes de salvar.");
+      return;
+    }
     const newDraft: Omit<PeiDraftVersion, "id" | "version" | "createdAt"> = {
       subjectId,
       createdBy: profile.preferredName || "Educador/Cuidador",
@@ -665,6 +660,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
               <label className="text-xs font-bold text-slate-300">Nome do Aluno(a):</label>
               <input
                 type="text"
+                placeholder="Nome de quem é o plano"
                 value={peiStudentName}
                 onChange={(e) => setPeiStudentName(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100"
@@ -675,6 +671,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
               <label className="text-xs font-bold text-slate-300">Escola / Colégio:</label>
               <input
                 type="text"
+                placeholder="Ex.: Escola Municipal..."
                 value={peiSchool}
                 onChange={(e) => setPeiSchool(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100"
@@ -685,6 +682,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
               <label className="text-xs font-bold text-slate-300">Ano / Série:</label>
               <input
                 type="text"
+                placeholder="Ex.: 6º ano"
                 value={peiGrade}
                 onChange={(e) => setPeiGrade(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100"
@@ -695,6 +693,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
               <label className="text-xs font-bold text-slate-300">Professor AEE / Especialista:</label>
               <input
                 type="text"
+                placeholder="Quem acompanha na escola"
                 value={peiTeacher}
                 onChange={(e) => setPeiTeacher(e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100"
@@ -721,6 +720,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
             </label>
             <textarea
               rows={2}
+              placeholder="Ex.: precisa de fones no recreio e de aviso antes das trocas de atividade."
               value={peiSensoryNeeds}
               onChange={(e) => setPeiSensoryNeeds(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100"
@@ -734,6 +734,9 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
             </h3>
 
             <div className="space-y-2">
+              {peiAccommodations.length === 0 && (
+                <p className="text-xs text-slate-400">Nenhuma acomodação ainda. Ex.: tempo a mais nas provas, instruções por escrito.</p>
+              )}
               {peiAccommodations.map((acc, idx) => (
                 <div key={idx} className="flex items-center justify-between p-2.5 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200">
                   <span>• {acc}</span>
@@ -768,6 +771,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
             <label className="text-xs font-bold text-slate-300">Metas Pedagógicas e de Desenvolvimento Social:</label>
             <textarea
               rows={3}
+              placeholder="Ex.: começar as tarefas com mais autonomia."
               value={peiGoals}
               onChange={(e) => setPeiGoals(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100"

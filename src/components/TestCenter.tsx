@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { TestDefinition, SavedTestResult, UserProfile } from "../types";
 import { TESTS_LIST } from "../data/tests";
-import { getGlobalTestHistory, saveTestResultToStore, clearAllTestHistory } from "../data/testHistory";
+import { usePersonalRecords } from "../services/personalRecords";
 import { MomentAssessment } from "./MomentAssessment";
 import { ASSISTANT_NAME } from "../lib/assistant";
 
@@ -52,22 +52,14 @@ export const TestCenter: React.FC<TestCenterProps> = ({ onNavigateToChat, onNavi
     neurotypicalScore?: number;
   } | null>(null);
 
-  const [savedHistory, setSavedHistory] = useState<SavedTestResult[]>([]);
+  const { items: savedHistory, save: saveResult, remove: removeResults } = usePersonalRecords<SavedTestResult>("test_result");
   const [historySearchQuery, setHistorySearchQuery] = useState("");
   const [historyRoleFilter, setHistoryRoleFilter] = useState<string>("todos");
   const [viewingHistoryDetail, setViewingHistoryDetail] = useState<SavedTestResult | null>(null);
 
-  // Load history from store
-  useEffect(() => {
-    const history = getGlobalTestHistory();
-    setSavedHistory(history);
-  }, []);
-
-  const handleClearHistory = () => {
+  const handleClearHistory = async () => {
     if (window.confirm("Deseja apagar todo o histórico de autoavaliações salvas?")) {
-      clearAllTestHistory();
-      setSavedHistory([]);
-      setViewingHistoryDetail(null);
+      if (await removeResults(savedHistory.map((t) => t.id))) setViewingHistoryDetail(null);
     }
   };
 
@@ -176,8 +168,7 @@ export const TestCenter: React.FC<TestCenterProps> = ({ onNavigateToChat, onNavi
       clinicalStatus: "Concluído / Disponível para Equipe Multiprofissional",
     };
 
-    const updatedStore = saveTestResultToStore(historyItem);
-    setSavedHistory(updatedStore);
+    saveResult(historyItem);
   };
 
   const handleCopyClinicalReport = (itemToCopy?: SavedTestResult) => {
@@ -464,7 +455,7 @@ Aviso Legal: Documento emitido por ferramenta pedagógica e psicométrica de tri
                   Histórico Consolidado de Avaliações &amp; Pareceres Clínicos
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Acesso compartilhado para Pacientes, Médicos, Enfermeiros, Professores e Super Admins.
+                  Só você vê este histórico. Para mostrar a alguém, copie o parecer.
                 </p>
               </div>
 

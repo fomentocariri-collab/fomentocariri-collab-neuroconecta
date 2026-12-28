@@ -3,6 +3,7 @@ import { Waves, Eye, Hand, Volume2, Wind, Heart, Plus, Trash2, VolumeX, Play, Pa
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { SensoryTrigger, SensoryCheckinRecord, UserProfile } from "../types";
 import { Lote1Api } from "../services/lote1Client";
+import { usePersonalRecords } from "../services/personalRecords";
 
 const fallbackSensoryProfile: UserProfile = {
   preferredName: "Você",
@@ -202,48 +203,12 @@ export const SensoryHub: React.FC<{ isDark?: boolean; userProfile?: UserProfile 
   }, []);
 
   // Sensory Triggers state
-  const [triggers, setTriggers] = useState<SensoryTrigger[]>([]);
+  const { items: triggers, loading: triggersLoading, save: saveTrigger, remove: removeTriggers } = usePersonalRecords<SensoryTrigger>("sensory_trigger");
   const [newSense, setNewSense] = useState<SensoryTrigger["sense"]>("audicao");
   const [newTriggerText, setNewTriggerText] = useState("");
   const [newCopingText, setNewCopingText] = useState("");
 
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem("neuroconecta_sensory_triggers");
-      if (stored) setTriggers(JSON.parse(stored));
-      else {
-        setTriggers([
-          {
-            id: "tr-1",
-            sense: "audicao",
-            trigger: "Sons repentinos de apitos ou fogos de artifício",
-            impactLevel: 4,
-            copingStrategy: "Fones de ouvido com cancelamento ativo de ruído + música de fundo",
-          },
-          {
-            id: "tr-2",
-            sense: "visao",
-            trigger: "Luzes fluorescentes de escritórios ou mercados",
-            impactLevel: 3,
-            copingStrategy: "Uso de óculos com lente levemente amarelada / boné",
-          },
-        ]);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
-
-  const saveTriggers = (updated: SensoryTrigger[]) => {
-    setTriggers(updated);
-    try {
-      localStorage.setItem("neuroconecta_sensory_triggers", JSON.stringify(updated));
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleAddTrigger = () => {
+  const handleAddTrigger = async () => {
     if (!newTriggerText.trim() || !newCopingText.trim()) return;
     const item: SensoryTrigger = {
       id: `trig-${Date.now()}`,
@@ -252,13 +217,13 @@ export const SensoryHub: React.FC<{ isDark?: boolean; userProfile?: UserProfile 
       impactLevel: 3,
       copingStrategy: newCopingText.trim(),
     };
-    saveTriggers([...triggers, item]);
+    if (!(await saveTrigger(item))) return;
     setNewTriggerText("");
     setNewCopingText("");
   };
 
   const handleDeleteTrigger = (id: string) => {
-    saveTriggers(triggers.filter((t) => t.id !== id));
+    removeTriggers([id]);
   };
 
   return (
@@ -497,6 +462,9 @@ export const SensoryHub: React.FC<{ isDark?: boolean; userProfile?: UserProfile 
           </div>
 
           <div className="space-y-3">
+            {!triggersLoading && triggers.length === 0 && (
+              <p className="text-sm text-slate-600 dark:text-slate-400">Nenhum gatilho registrado ainda. Use o formulário abaixo para anotar o primeiro.</p>
+            )}
             {triggers.map((t) => (
               <div key={t.id} className={`p-4 border rounded-2xl space-y-2 ${
                 isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"

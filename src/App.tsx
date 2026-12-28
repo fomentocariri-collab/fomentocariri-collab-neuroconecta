@@ -292,7 +292,7 @@ export default function App() {
                   />
                 )}
                 {activeTab === "aprendizagem" && (
-                  <FunctionalLearningProfile />
+                  <FunctionalLearningProfile isDark={userProfile.lowStimulationMode} />
                 )}
                 {activeTab === "relatorio" && (
                   <ReportHub

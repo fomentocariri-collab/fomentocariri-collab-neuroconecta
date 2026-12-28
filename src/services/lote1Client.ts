@@ -212,39 +212,20 @@ export const Lote1Api = {
     // Mostrar o modelo em branco aqui faria a pessoa salvá-lo por cima do plano verdadeiro.
     if (failed) throw new Error("Não foi possível ler o plano de apoio.");
 
-    // Fallback padrão neuroafirmativo
+    // Plano novo começa em branco: só a pessoa sabe o que vale para ela.
     return {
       id: `plan-${subjectId}`,
       subjectId,
       version: 1,
       updatedAt: new Date().toISOString(),
       updatedBy: profile.preferredName || "Usuário",
-      communicationPreferences: [
-        "Prefere instruções diretas, claras e fracionadas por escrito.",
-        "Em momentos de sobrecarga, aceita respostas por cartões de texto, apontamento ou chat.",
-      ],
-      sensoryOverloadSigns: [
-        "Cobre os ouvidos ou apoia a cabeça na mesa.",
-        "Inquietação motora e necessidade de stimming.",
-        "Redução drástica ou suspensão da fala verbal espontânea (shutdown).",
-      ],
-      helpfulStrategies: [
-        "Pausa no Cantinho da Calma ou ambiente com iluminação reduzida.",
-        "Permissão irrestrita para uso de fones abafadores de ruído.",
-        "Oferecer água fresca e dar tempo sem cobranças imediatas.",
-      ],
-      whatToAvoid: [
-        "Não tocar a pessoa subitamente sem consentimento prévio.",
-        "Não exigir contato visual direto nem insistir em explicações longas durante a crise.",
-        "Não interpretar a sobrecarga como birra ou desafio à autoridade.",
-      ],
-      transitionAlerts: "Avisar com 5 a 10 minutos de antecedência sobre trocas de atividade ou horários.",
-      breakRequestProtocol: "O aluno/indivíduo pode exibir o cartão de pausa visual para se retirar temporariamente.",
-      schoolAccommodationsAgreed: [
-        "Tempo estendido (50% a mais) em provas e trabalhos.",
-        "Avaliações com enunciados diretos e opções de resposta com apoio visual.",
-        "Assento posicionado longe de portas de grande fluxo e caixas de som.",
-      ],
+      communicationPreferences: [],
+      sensoryOverloadSigns: [],
+      helpfulStrategies: [],
+      whatToAvoid: [],
+      transitionAlerts: "",
+      breakRequestProtocol: "",
+      schoolAccommodationsAgreed: [],
       authorizedSupportContacts: profile.emergencyContacts?.map((c) => ({
         name: c.name,
         phone: c.phone,

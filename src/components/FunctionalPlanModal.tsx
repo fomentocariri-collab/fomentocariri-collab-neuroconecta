@@ -120,6 +120,10 @@ export const FunctionalPlanModal: React.FC<FunctionalPlanModalProps> = ({
     setTimeout(() => setSavedStatus(false), 3000);
   };
 
+  const emptyNote = (
+    <p className="text-xs text-slate-400">{isEditing ? "Escreva abaixo e toque em Adicionar." : "Nada registrado ainda."}</p>
+  );
+
   const generateFormattedText = () => {
     const pName = userProfile.preferredName || "Pessoa no Centro";
     return `=====================================================
@@ -267,6 +271,7 @@ Documento gerado via NeuroConecta sob autonomia da pessoa/família.
             </h3>
 
             <div className="space-y-2">
+              {commPrefs.length === 0 && emptyNote}
               {commPrefs.map((item, idx) => (
                 <div
                   key={idx}
@@ -317,6 +322,7 @@ Documento gerado via NeuroConecta sob autonomia da pessoa/família.
             </h3>
 
             <div className="space-y-2">
+              {overloadSigns.length === 0 && emptyNote}
               {overloadSigns.map((item, idx) => (
                 <div
                   key={idx}
@@ -367,6 +373,7 @@ Documento gerado via NeuroConecta sob autonomia da pessoa/família.
             </h3>
 
             <div className="space-y-2">
+              {strategies.length === 0 && emptyNote}
               {strategies.map((item, idx) => (
                 <div
                   key={idx}
@@ -417,6 +424,7 @@ Documento gerado via NeuroConecta sob autonomia da pessoa/família.
             </h3>
 
             <div className="space-y-2">
+              {avoids.length === 0 && emptyNote}
               {avoids.map((item, idx) => (
                 <div
                   key={idx}
@@ -469,12 +477,13 @@ Documento gerado via NeuroConecta sob autonomia da pessoa/família.
               {isEditing ? (
                 <textarea
                   rows={3}
+                  placeholder="Ex.: avisar 10 minutos antes de mudar de atividade."
                   value={transitionAlerts}
                   onChange={(e) => setTransitionAlerts(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100"
                 />
               ) : (
-                <p className="text-xs text-slate-300 leading-relaxed">{transitionAlerts}</p>
+                <p className="text-xs text-slate-300 leading-relaxed">{transitionAlerts || "Nada registrado ainda."}</p>
               )}
             </div>
 
@@ -486,12 +495,13 @@ Documento gerado via NeuroConecta sob autonomia da pessoa/família.
               {isEditing ? (
                 <textarea
                   rows={3}
+                  placeholder="Ex.: mostro o cartão de pausa e saio por alguns minutos."
                   value={breakProtocol}
                   onChange={(e) => setBreakProtocol(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100"
                 />
               ) : (
-                <p className="text-xs text-slate-300 leading-relaxed">{breakProtocol}</p>
+                <p className="text-xs text-slate-300 leading-relaxed">{breakProtocol || "Nada registrado ainda."}</p>
               )}
             </div>
           </div>
@@ -504,6 +514,7 @@ Documento gerado via NeuroConecta sob autonomia da pessoa/família.
             </h3>
 
             <div className="space-y-2">
+              {schoolAccs.length === 0 && emptyNote}
               {schoolAccs.map((item, idx) => (
                 <div
                   key={idx}

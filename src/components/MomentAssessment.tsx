@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   Zap,
   Volume2,
@@ -21,6 +21,7 @@ import {
   Check
 } from "lucide-react";
 import { ASSISTANT_NAME } from "../lib/assistant";
+import { usePersonalRecords } from "../services/personalRecords";
 
 export interface FunctionalMomentResult {
   id: string;
@@ -45,7 +46,6 @@ interface MomentAssessmentProps {
   isDark?: boolean;
 }
 
-const STORAGE_KEY = "neuroconecta_moment_assessments_v1";
 
 export const MomentAssessment: React.FC<MomentAssessmentProps> = ({
   onNavigateToChat,
@@ -61,25 +61,10 @@ export const MomentAssessment: React.FC<MomentAssessmentProps> = ({
   const [physical, setPhysical] = useState<"relaxado" | "tensao_leve" | "agitacao_stimming" | "dor_exaustao">("tensao_leve");
 
   const [currentResult, setCurrentResult] = useState<FunctionalMomentResult | null>(null);
-  const [savedRecords, setSavedRecords] = useState<FunctionalMomentResult[]>([]);
+  const { items: savedRecords, save, remove } = usePersonalRecords<FunctionalMomentResult>("moment_assessment");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const [planLinkedMessage, setPlanLinkedMessage] = useState<string | null>(null);
-
-  // Load history from localStorage
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setSavedRecords(parsed);
-        }
-      }
-    } catch (e) {
-      console.warn("Erro ao carregar histórico de autoavaliações do momento", e);
-    }
-  }, []);
 
   // Rules Engine: Compute Functional Assessment (100% Local, Non-Diagnostic)
   const computeFunctionalParecer = (): FunctionalMomentResult => {
@@ -202,27 +187,15 @@ export const MomentAssessment: React.FC<MomentAssessmentProps> = ({
     setJustSaved(false);
   };
 
-  const handleSaveResult = () => {
+  const handleSaveResult = async () => {
     if (!currentResult) return;
-    const updated = [currentResult, ...savedRecords.filter(r => r.id !== currentResult.id)].slice(0, 30);
-    setSavedRecords(updated);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.warn("Falha ao salvar no localStorage", e);
-    }
+    if (!(await save(currentResult))) return;
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 2500);
   };
 
   const handleDeleteRecord = (id: string) => {
-    const updated = savedRecords.filter(r => r.id !== id);
-    setSavedRecords(updated);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.warn("Falha ao salvar", e);
-    }
+    remove([id]);
   };
 
   const handleCopyText = (res: FunctionalMomentResult) => {

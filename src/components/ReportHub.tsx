@@ -47,6 +47,8 @@ export interface PatientRecord {
   burnoutScore?: number;
   catqScore?: number;
 }
+import { usePersonalRecords } from "../services/personalRecords";
+import { withoutSamples } from "../utils/sampleData";
 
 interface ReportHubProps {
   userProfile: UserProfile;
@@ -135,7 +137,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
   }, [assisted, patients, isDependent]);
 
   // Loaded data
-  const [testHistory, setTestHistory] = useState<SavedTestResult[]>([]);
+  const { items: testHistory } = usePersonalRecords<SavedTestResult>("test_result");
   const [routineTasks, setRoutineTasks] = useState<RoutineTask[]>([]);
   const [moodLogs, setMoodLogs] = useState<any[]>([]);
   const [caregiverLogs, setCaregiverLogs] = useState<{ id: string; date: string; note: string; tag: string }[]>([]);
@@ -148,21 +150,6 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
   useEffect(() => {
     const loadAllData = () => {
       try {
-        const storedTests = localStorage.getItem("neuroconecta_test_history");
-        const globalTests = localStorage.getItem("neuroconecta_global_assessments_db");
-        const parsedStored: SavedTestResult[] = storedTests ? JSON.parse(storedTests) : [];
-        const parsedGlobal: SavedTestResult[] = globalTests ? JSON.parse(globalTests) : [];
-
-        const combined: SavedTestResult[] = Array.isArray(parsedStored) ? [...parsedStored] : [];
-        if (Array.isArray(parsedGlobal)) {
-          parsedGlobal.forEach((item) => {
-            if (!combined.some((c) => c.id === item.id || (c.testId === item.testId && c.date === item.date && c.score === item.score))) {
-              combined.push(item);
-            }
-          });
-        }
-        setTestHistory(combined);
-
         const storedRoutines = localStorage.getItem("neuroconecta_routine_tasks");
         if (storedRoutines) setRoutineTasks(JSON.parse(storedRoutines));
 
@@ -170,7 +157,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
         if (storedMoods) setMoodLogs(JSON.parse(storedMoods));
 
         const storedCaregiver = localStorage.getItem("neuroconecta_caregiver_logs");
-        if (storedCaregiver) setCaregiverLogs(JSON.parse(storedCaregiver));
+        if (storedCaregiver) setCaregiverLogs(withoutSamples(JSON.parse(storedCaregiver)));
       } catch (e) {
         console.error("Erro ao carregar histórico de dados para relatório:", e);
       }

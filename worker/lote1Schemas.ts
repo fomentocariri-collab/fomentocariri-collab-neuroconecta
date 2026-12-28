@@ -76,7 +76,7 @@ export const functionalPlanBody = z.object({
 export const peiBody = z.object({
   subjectId: id,
   studentName: short,
-  schoolName: z.string().trim().min(1).max(300),
+  schoolName: short,
   school: short.optional(),
   grade: short,
   specialistName: short,
