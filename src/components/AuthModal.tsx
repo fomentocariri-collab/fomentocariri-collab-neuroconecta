@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { LogIn, UserPlus, ShieldCheck, Lock, Mail, User, CheckCircle2, AlertCircle, Sparkles, Key, LogOut, X, Calendar, ExternalLink, Info, ArrowRight, HelpCircle, Database, Settings, RotateCcw, ChevronDown, ChevronUp, Check } from "lucide-react";
 import { UserProfile, UserRole, ProfessionalRoleType } from "../types";
-import { APPROVAL_ROLES, normalizeRole, professionalTypeFor, ROLE_INFO, type AccessRole } from "../lib/access";
+import { APPROVAL_ROLES, CHOOSABLE_ROLES, normalizeRole, professionalTypeFor, ROLE_INFO, type AccessRole } from "../lib/access";
 import { useCurrentUser } from "../contexts/AuthContext";
-import { isAdult, MINOR_NOTICE } from "../lib/age";
+import { isAdult, MINOR_NOTICE, REFUSED_NOTICE, rememberRefusal, wasRefused } from "../lib/age";
 import { rememberBirthDate } from "../services/consentService";
 import { canSwitchProject, getSupabaseConfig, getSupabaseProjectRef, saveSupabaseConfig, resetSupabaseConfig } from "../lib/supabase";
 import neuroconectaLogo from "../assets/logo";
@@ -17,7 +17,7 @@ interface AuthModalProps {
   isDark?: boolean;
 }
 
-const SIGNUP_ROLES: AccessRole[] = ["pcd", "cuidador_familiar", "cuidador", "cuidador_educador", "psicologo", "profissional_apoio", "visitante"];
+const SIGNUP_ROLES: AccessRole[] = [...CHOOSABLE_ROLES, "visitante"];
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
@@ -35,7 +35,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [name, setName] = useState("");
   const [birthDate, setBirthDate] = useState("");
-  const [userRole, setUserRole] = useState<UserRole>("pcd");
+  const [userRole, setUserRole] = useState<UserRole | "">("");
   const [professionalRoleType, setProfessionalRoleType] = useState<ProfessionalRoleType | undefined>(undefined);
   const [professionalRegisterNumber, setProfessionalRegisterNumber] = useState("");
   const [diagnosisStatus, setDiagnosisStatus] = useState("nao_informado");
@@ -44,6 +44,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
+  /** O formulário trouxe data de menor: a pessoa confirma ou corrige, porque a recusa vale por 24 horas. */
+  const [asksMinor, setAsksMinor] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleProviderWarning, setGoogleProviderWarning] = useState<string | null>(null);
@@ -146,8 +148,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const confirmMinor = async () => {
+    await rememberRefusal(email);
+    setAsksMinor(false);
+    setErrorMessage(`${MINOR_NOTICE} Nada do que você digitou foi enviado. Neste aparelho, este e-mail não pode criar conta por 24 horas.`);
+  };
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAsksMinor(false);
     setErrorMessage("");
     setSuccessMessage("");
 
@@ -167,13 +176,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMessage("A confirmação de senha não confere com a senha digitada.");
       return;
     }
+    if (await wasRefused(email)) {
+      setErrorMessage(REFUSED_NOTICE);
+      return;
+    }
     const adult = isAdult(birthDate);
     if (adult === null) {
       setErrorMessage("Informe uma data de nascimento válida.");
       return;
     }
     if (!adult) {
-      setErrorMessage(`${MINOR_NOTICE} Nada do que você digitou foi enviado.`);
+      setAsksMinor(true);
+      return;
+    }
+    if (!userRole) {
+      setErrorMessage("Escolha como você vai usar o NeuroConecta, no campo Perfil de acesso.");
       return;
     }
     if (!lgpdConsent) {
@@ -289,7 +306,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       mode === "register"
         ? {
             preferredName: name.trim(),
-            userRole,
+            userRole: userRole || "visitante",
             professionalRoleType,
             professionalRegisterNumber: professionalRegisterNumber.trim() || undefined,
             diagnosisStatus: diagnosisStatus as UserProfile["diagnosisStatus"],
@@ -633,7 +650,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             isDark ? "bg-slate-950 border-slate-800" : "bg-slate-100 border-slate-200"
           }`}>
             <button
-              onClick={() => { setMode("login"); setErrorMessage(""); setOfflineLocal(false); }}
+              onClick={() => { setMode("login"); setAsksMinor(false); setErrorMessage(""); setOfflineLocal(false); }}
               className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
                 mode === "login"
                   ? "bg-teal-600 text-white shadow"
@@ -674,6 +691,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             }`}>
               <AlertCircle className="w-4 h-4 text-rose-500 flex-shrink-0" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+          {asksMinor && (
+            <div role="alert" className={`p-3 border rounded-xl text-sm space-y-3 ${
+              isDark ? "bg-amber-950/60 border-amber-700 text-amber-100" : "bg-amber-50 border-amber-300 text-amber-900"
+            }`}>
+              <p>
+                <strong>Você tem menos de 18 anos?</strong> {MINOR_NOTICE} Se confirmar, este e-mail não poderá criar conta neste
+                aparelho por 24 horas.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAsksMinor(false)}
+                  className="px-3 py-2 rounded-lg font-bold bg-teal-700 hover:bg-teal-600 text-white"
+                >
+                  Errei a data, quero corrigir
+                </button>
+                <button type="button" onClick={() => void confirmMinor()} className="px-3 py-2 rounded-lg font-bold border border-current">
+                  Sim, tenho menos de 18 anos
+                </button>
+              </div>
             </div>
           )}
           {successMessage && (
@@ -830,7 +869,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <label className={`text-xs font-semibold flex items-center gap-1 ${
                     isDark ? "text-teal-300" : "text-teal-700"
                   }`}>
-                    <Sparkles className="w-3.5 h-3.5 text-teal-500" /> Perfil Módulo de Acesso
+                    <Sparkles className="w-3.5 h-3.5 text-teal-500" /> Perfil de acesso
                   </label>
                   <select
                     value={userRole}
@@ -843,6 +882,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       isDark ? "bg-slate-950 border-teal-800/80 text-slate-100" : "bg-slate-50 border-slate-300 text-slate-900"
                     }`}
                   >
+                    <option value="" disabled className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>Escolha seu perfil</option>
                     {SIGNUP_ROLES.map((r) => (
                       <option key={r} value={r} className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>
                         {ROLE_INFO[r].label}
@@ -850,8 +890,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ))}
                   </select>
                   <p className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
-                    {ROLE_INFO[normalizeRole(userRole)].description}.
-                    {APPROVAL_ROLES.includes(normalizeRole(userRole)) && " Este perfil precisa da aprovação de um administrador."}
+                    {userRole && `${ROLE_INFO[normalizeRole(userRole)].description}. `}
+                    {APPROVAL_ROLES.includes(normalizeRole(userRole)) && "Este perfil precisa da aprovação de um administrador. "}
+                    {userRole !== "visitante" && "Escolha com calma: para mudar depois, um administrador precisa aprovar."}
                   </p>
                 </div>
 

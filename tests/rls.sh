@@ -21,12 +21,16 @@ MIG="supabase/migrations/20261228120000_seguranca.sql supabase/migrations/202612
 MT="supabase/migrations/20261228210000_musicoterapia.sql"
 # Sempre por último: as anteriores recriam regras que esta completa.
 LAST="supabase/migrations/20261228230000_consentimento_menores.sql"
+# Independe da ordem: continua valendo quando as anteriores são rodadas de novo.
+CHOSEN="supabase/migrations/20261229010000_perfil_escolhido_uma_vez.sql"
+# Completa funções do consentimento: roda depois dele.
+REFUSAL="supabase/migrations/20261229020000_recusa_por_idade.sql"
 
 for set in "$D/embutido.sql" "supabase_schema_nca1.sql supabase_schema_nc_hotfix04b2.sql supabase_schema_ncmt1.sql"; do
   sql -c 'drop database if exists t' -c 'create database t' 2>/dev/null
   sql -d t -f tests/rls_supabase_stub.sql
   extra=; [ "$set" = "$D/embutido.sql" ] || extra=$MT
-  for f in $set $MIG $extra $LAST $MIG $extra $LAST; do PGOPTIONS='-c client_min_messages=warning' sql -d t -f "$f" >/dev/null; done
+  for f in $set $MIG $extra $LAST $CHOSEN $CHOSEN $REFUSAL $MIG $extra $LAST $REFUSAL $REFUSAL; do PGOPTIONS='-c client_min_messages=warning' sql -d t -f "$f" >/dev/null; done
   sql -d t -f tests/rls_test.sql
   echo "ok: $(for f in $set; do basename "$f"; done | tr '\n' ' ')+ migrações"
 done

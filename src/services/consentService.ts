@@ -4,7 +4,7 @@ import { authHeaders } from "./lote1Client";
 
 /** Consentimento do responsável. As regras estão no banco: 20261228230000_consentimento_menores.sql. */
 
-export type AccountStatus = "undeclared" | "adult" | "blocked_minor" | "dependent" | "dependent_paused" | "now_adult";
+export type AccountStatus = "undeclared" | "adult" | "blocked_minor" | "dependent" | "dependent_paused" | "now_adult" | "age_refused";
 
 export interface ConsentTerm {
   version: string;
@@ -73,6 +73,8 @@ export function takeBirthDate(): string | null {
 export const consentService = {
   myStatus: () => call<AccountStatus>("my_account_status"),
   declareBirthDate: (date: string) => call<AccountStatus | "deleted">("declare_birth_date", { p_birth_date: date }),
+  /** Apaga a conta aberta com um e-mail recusado por idade nas últimas 24 horas (20261229020000_recusa_por_idade.sql). */
+  closeRefused: () => call<void>("close_refused_account"),
 
   async term(kind: "conta" | "atendimento"): Promise<ConsentTerm> {
     const [term] = await call<ConsentTerm[]>("current_consent_term", { p_kind: kind });

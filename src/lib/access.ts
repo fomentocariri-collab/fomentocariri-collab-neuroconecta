@@ -28,9 +28,19 @@ export const ROLE_INFO: Record<AccessRole, { label: string; description: string;
   visitante: { label: "Visitante", description: "Conhece as ferramentas abertas, sem guardar dados de saúde", badge: "bg-slate-800 text-slate-300 border-slate-600" },
 };
 
-/** Perfis que a pessoa pode escolher; os demais dependem de um administrador. */
+/** Perfis livres na primeira escolha; os demais, e qualquer troca depois dela, dependem de um administrador. */
 export const FREE_ROLES: AccessRole[] = ["pcd", "cuidador_familiar", "cuidador", "visitante"];
 export const APPROVAL_ROLES: AccessRole[] = ["psicologo", "profissional_apoio", "cuidador_educador"];
+/** O que aparece para escolher ou pedir. Visitante é quem ainda não escolheu; admin não se pede. */
+export const CHOOSABLE_ROLES: AccessRole[] = ["pcd", "cuidador_familiar", "cuidador", "cuidador_educador", "psicologo", "profissional_apoio"];
+
+/** Contas só deste aparelho seguem a mesma regra do banco: o perfil se escolhe uma vez, entre os livres. */
+export function localRole(current: unknown, wanted: unknown): AccessRole {
+  const now = normalizeRole(current);
+  if (now !== "visitante" && FREE_ROLES.includes(now)) return now;
+  const next = normalizeRole(wanted);
+  return FREE_ROLES.includes(next) ? next : "visitante";
+}
 
 const LEGACY_ROLES = new Map<unknown, AccessRole>([
   ["educador_aee", "cuidador_educador"],

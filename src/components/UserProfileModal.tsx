@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { User, X, Plus, Trash2, Save, Shield, Users, Bell, Sparkles, Download, Upload, Database } from "lucide-react";
-import { APPROVAL_ROLES, normalizeRole, professionalTypeFor, ROLE_INFO, type AccessRole } from "../lib/access";
+import { User, X, Plus, Trash2, Save, Shield, Users, Bell, Download, Upload, Database } from "lucide-react";
+import { APPROVAL_ROLES, normalizeRole } from "../lib/access";
+import { RoleSection } from "./RoleSection";
 import { useAccount } from "../contexts/AccountContext";
 import { UserProfile, DiagnosisStatus, FocusArea, SupportLevel } from "../types";
 
@@ -14,7 +15,15 @@ interface UserProfileModalProps {
 /** Um arquivo de backup não pode trocar o servidor nem a conta aberta. */
 const NOT_IMPORTABLE = new Set(["neuroconecta_supabase_custom_config", "neuroconecta_active_user_id"]);
 
-const SELECTABLE_ROLES: AccessRole[] = ["pcd", "cuidador_familiar", "cuidador", "cuidador_educador", "psicologo", "profissional_apoio", "visitante"];
+/** O mesmo campo guarda o registro profissional ou, no perfil pessoal, a CIPTEA. */
+function registerFieldFor(profile: UserProfile): { label: string; placeholder: string } | null {
+  const requested = normalizeRole(profile.requestedRole);
+  const role = APPROVAL_ROLES.includes(requested) ? requested : normalizeRole(profile.userRole);
+  if (role === "cuidador_educador") return { label: "Instituição de ensino, matrícula ou registro", placeholder: "Ex: Matrícula escolar ou registro de docência" };
+  if (APPROVAL_ROLES.includes(role)) return { label: "Registro profissional (conselho ou órgão)", placeholder: "Ex: CREFITO, CRP, CRFa" };
+  if (role === "pcd") return { label: "Carteira CIPTEA ou cartão BPC (opcional)", placeholder: "Ex: CIPTEA-CE 2026/001" };
+  return null;
+}
 
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   isOpen,
@@ -25,9 +34,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const { isDependent } = useAccount();
   const [name, setName] = useState(userProfile.preferredName);
   const [pronouns, setPronouns] = useState(userProfile.pronouns);
-  const [role, setRole] = useState<AccessRole>(userProfile.isSuperAdmin ? "superadmin" : normalizeRole(userProfile.requestedRole || userProfile.userRole));
-  /** Quem administra não troca o próprio perfil: isso tiraria o acesso à administração. */
-  const roleIsFixed = userProfile.isSuperAdmin || userProfile.userRole === "admin" || isDependent;
+  const registerField = registerFieldFor(userProfile);
   const [profRegisterNum, setProfRegisterNum] = useState(userProfile.professionalRegisterNumber || "");
   const [diagnosis, setDiagnosis] = useState<DiagnosisStatus>(userProfile.diagnosisStatus);
   const [supportLevel, setSupportLevel] = useState<SupportLevel>(userProfile.supportLevel || "nao_especificado");
@@ -115,8 +122,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       ...userProfile,
       preferredName: name,
       pronouns,
-      userRole: role,
-      professionalRoleType: professionalTypeFor(role),
       professionalRegisterNumber: profRegisterNum.trim() || undefined,
       diagnosisStatus: diagnosis,
       supportLevel,
@@ -179,69 +184,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             />
           </div>
 
-          {/* User Role Selection */}
-          <div className="space-y-3 p-3.5 bg-slate-950 border border-teal-800/80 rounded-2xl">
-            <label className="block font-bold text-teal-300 text-xs flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-teal-400" /> Perfil / Módulo Principal de Acesso
+          <RoleSection onRegisterSent={setProfRegisterNum} />
+
+          {registerField && (
+            <label className="block space-y-1.5">
+              <span className="block font-semibold text-slate-200">{registerField.label}</span>
+              <input
+                type="text"
+                value={profRegisterNum}
+                onChange={(e) => setProfRegisterNum(e.target.value)}
+                placeholder={registerField.placeholder}
+                className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 focus:outline-none focus:border-teal-500"
+              />
             </label>
-            <select
-              value={role}
-              disabled={roleIsFixed}
-              onChange={(e) => setRole(e.target.value as AccessRole)}
-              className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 text-xs font-semibold focus:outline-none focus:border-teal-500 disabled:opacity-70"
-            >
-              {(roleIsFixed ? [role] : SELECTABLE_ROLES).map((r) => (
-                <option key={r} value={r}>{ROLE_INFO[r].label}</option>
-              ))}
-            </select>
-            <p className="text-xs text-slate-300">
-              {ROLE_INFO[role].description}.
-              {APPROVAL_ROLES.includes(role) && role !== userProfile.userRole && " Este perfil precisa da aprovação de um administrador."}
-            </p>
-
-            {(role === "profissional_apoio" || role === "psicologo") && (
-              <div className="pt-2">
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Registro Profissional (Conselho / Órgão)
-                  </label>
-                  <input
-                    type="text"
-                    value={profRegisterNum}
-                    onChange={(e) => setProfRegisterNum(e.target.value)}
-                    placeholder="Ex: CREFITO, CRP, CRFa, etc."
-                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100"
-                  />
-                </div>
-              </div>
-            )}
-
-            {role === "cuidador_educador" && (
-              <div className="space-y-1 pt-2">
-                <label className="block text-xs font-semibold text-slate-300">Instituição de Ensino / Matrícula / Registro</label>
-                <input
-                  type="text"
-                  value={profRegisterNum}
-                  onChange={(e) => setProfRegisterNum(e.target.value)}
-                  placeholder="Ex: Matrícula Escolar ou Registro de Docência"
-                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100"
-                />
-              </div>
-            )}
-
-            {role === "pcd" && (
-              <div className="space-y-1 pt-2">
-                <label className="block text-xs font-semibold text-slate-300">Carteira CIPTEA / Cartão BPC (Opcional)</label>
-                <input
-                  type="text"
-                  value={profRegisterNum}
-                  onChange={(e) => setProfRegisterNum(e.target.value)}
-                  placeholder="Ex: CIPTEA-CE 2026/001"
-                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100"
-                />
-              </div>
-            )}
-          </div>
+          )}
 
           {/* Diagnosis & Support Level */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

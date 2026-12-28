@@ -177,6 +177,56 @@ SELECT pg_temp.eq((SELECT user_role || requested_role FROM profiles), 'pcdpsicol
 SELECT pg_temp.login(:ger);
 SELECT admin_set_role(:psi, 'profissional_apoio');
 RESET ROLE;
+
+-- O perfil se escolhe uma vez; depois, só com aprovação.
+\set fam '''00000000-0000-0000-0000-0000000000a5'''
+INSERT INTO auth.users (id, email) VALUES (:fam, 'fam@x.com');
+INSERT INTO nc_private.account_ages (user_id, band) VALUES (:fam, 'adult');
+CREATE FUNCTION pg_temp.mine() RETURNS TEXT LANGUAGE sql AS
+  $$ SELECT user_role || '/' || coalesce(requested_role, '-') || '/' || coalesce(professional_role_type, '-') FROM public.profiles $$;
+SET ROLE authenticated;
+SELECT pg_temp.login(:fam);
+UPDATE profiles SET user_role = 'pcd' WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/-/-', 'primeira escolha é livre');
+UPDATE profiles SET user_role = 'cuidador_familiar' WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/cuidador_familiar/-', 'trocar de perfil livre vira pedido');
+UPDATE profiles SET user_role = 'visitante' WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/cuidador_familiar/-', 'virar visitante não abre nova escolha');
+UPDATE profiles SET user_role = 'admin' WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/cuidador_familiar/-', 'admin não se pede nem apaga o pedido');
+UPDATE profiles SET user_role = NULL WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/cuidador_familiar/-', 'perfil vazio');
+UPDATE profiles SET preferred_name = 'Fam', requested_role = NULL WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/cuidador_familiar/-', 'salvar preferências mantém o pedido');
+INSERT INTO profiles (id, preferred_name) VALUES (:fam, 'Fam 2') ON CONFLICT (id) DO UPDATE SET preferred_name = excluded.preferred_name;
+SELECT pg_temp.eq(pg_temp.mine() || (SELECT preferred_name FROM profiles), 'pcd/cuidador_familiar/-Fam 2', 'salvar sem mandar o perfil');
+INSERT INTO profiles (id, user_role, professional_role_type) VALUES (:fam, 'psicologo', 'psicologo')
+  ON CONFLICT (id) DO UPDATE SET user_role = excluded.user_role, professional_role_type = excluded.professional_role_type;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/psicologo/-', 'pedido profissional não muda a área antes da aprovação');
+DO $$ BEGIN DELETE FROM public.profiles; EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;
+SELECT pg_temp.eq(pg_temp.mine(), 'pcd/psicologo/-', 'apagar o perfil para escolher de novo');
+SELECT pg_temp.login(:ger);
+SELECT pg_temp.eq((SELECT requested_role FROM admin_list_users() WHERE email = 'fam@x.com'), 'psicologo', 'admin vê o pedido');
+SELECT admin_set_role(:fam, 'psicologo');
+SELECT pg_temp.login(:fam);
+SELECT pg_temp.eq(pg_temp.mine(), 'psicologo/-/psicologo', 'pedido aprovado');
+UPDATE profiles SET user_role = 'cuidador_familiar', professional_role_type = NULL WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'psicologo/cuidador_familiar/psicologo', 'profissional também pede para sair');
+SELECT pg_temp.login(:ger);
+SELECT admin_set_role(:fam, 'cuidador_familiar');
+SELECT pg_temp.login(:fam);
+SELECT pg_temp.eq(pg_temp.mine(), 'cuidador_familiar/-/-', 'perfil livre aprovado');
+UPDATE profiles SET user_role = 'pcd' WHERE id = :fam;
+SELECT pg_temp.login(:ger);
+SELECT admin_set_role(:fam, 'cuidador_familiar');
+SELECT pg_temp.login(:fam);
+SELECT pg_temp.eq(pg_temp.mine(), 'cuidador_familiar/-/-', 'pedido recusado');
+SELECT pg_temp.login(:ger);
+SELECT admin_set_role(:fam, 'visitante');
+SELECT pg_temp.login(:fam);
+UPDATE profiles SET user_role = 'cuidador' WHERE id = :fam;
+SELECT pg_temp.eq(pg_temp.mine(), 'cuidador/-/-', 'admin devolve a escolha');
+RESET ROLE;
 SELECT to_regclass('public.musicotherapy_assessments') IS NOT NULL AS has_mt \gset
 \if :has_mt
 \set psi2 '''00000000-0000-0000-0000-0000000000a4'''
@@ -289,6 +339,40 @@ SELECT pg_temp.denied($$SELECT register_dependent(auth.uid(), auth.uid(), 'x', '
 SELECT pg_temp.eq((SELECT approved OR usable FROM current_consent_term('conta')), false, 'minuta não vale para o público');
 RESET ROLE;
 SELECT pg_temp.eq((SELECT count(*) FROM auth.users WHERE id = :teen) + (SELECT count(*) FROM profiles WHERE id = :teen), 0::bigint, 'nada fica da conta apagada');
+
+-- Recusa por 24 horas: o mesmo e-mail não volta com outra data, e o responsável não fica impedido.
+SELECT pg_temp.eq((SELECT count(*) FROM nc_private.age_refusals WHERE email_code ~ '^[0-9a-f]{64}$' AND expires_at BETWEEN now() + interval '23 hours' AND now() + interval '25 hours'),
+  1::bigint, 'fica só o código, por 24 horas');
+INSERT INTO auth.users (id, email, created_at) VALUES (:teen, ' Teen@X.com', now());
+SET ROLE authenticated;
+SELECT pg_temp.login(:teen);
+SELECT pg_temp.eq(my_account_status(), 'age_refused', 'mesmo e-mail volta recusado');
+SELECT pg_temp.eq(declare_birth_date('1990-01-01'), 'age_refused', 'data de adulto não desfaz a recusa');
+SELECT pg_temp.denied($$INSERT INTO mood_logs (id, owner_user_id, date, time, mood_score, energy_score)
+  VALUES ('m8', auth.uid(), 'x', 'x', 3, 3)$$, 'conta recusada gravar');
+SELECT pg_temp.denied('SELECT * FROM nc_private.age_refusals', 'ler os códigos');
+SELECT pg_temp.denied('SELECT * FROM nc_private.age_refusal_key', 'ler o segredo');
+SELECT close_refused_account();
+SELECT pg_temp.login(:mae);
+SELECT close_refused_account();
+RESET ROLE;
+SELECT pg_temp.eq((SELECT count(*) FROM auth.users WHERE id IN (:teen, :mae)), 1::bigint, 'apaga só a conta recusada');
+-- Conta antiga com e-mail recusado fica fechada, mas não é apagada.
+INSERT INTO auth.users (id, email, created_at) VALUES (:teen, 'teen@x.com', now() - interval '3 days');
+SET ROLE authenticated;
+SELECT pg_temp.login(:teen);
+SELECT close_refused_account();
+SELECT pg_temp.eq(my_account_status(), 'age_refused', 'conta antiga não é apagada');
+RESET ROLE;
+UPDATE nc_private.age_refusals SET expires_at = now() - interval '1 second';
+SET ROLE authenticated;
+SELECT pg_temp.eq(my_account_status(), 'undeclared', 'o prazo acaba');
+SELECT pg_temp.eq(declare_birth_date('1990-01-01'), 'adult', 'depois do prazo, a pessoa adulta entra');
+RESET ROLE;
+SELECT pg_temp.eq((SELECT count(*) FROM nc_private.age_refusals), 0::bigint, 'código vencido é apagado');
+DELETE FROM auth.users WHERE id = :teen;
+-- O responsável cadastra o menor com o e-mail que tinha sido recusado (abaixo).
+INSERT INTO nc_private.age_refusals SELECT encode(sha256(convert_to(secret || 'filho@x.com', 'UTF8')), 'hex'), now() + interval '1 day' FROM nc_private.age_refusal_key;
 
 INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES (:filho, 'filho@x.com', '{"preferred_name":"Filho","user_role":"pcd"}');
 SELECT set_config('t.dez', :'dez', false);

@@ -18,5 +18,36 @@ export function isAdult(birthDate: string | undefined, now = new Date()): boolea
   return adultOn(birthDate) <= today;
 }
 
+/** Recusa por idade vale por 24 horas para o mesmo e-mail. */
+const REFUSAL_KEY = "neuroconecta_age_refusals";
+const REFUSAL_MS = 24 * 60 * 60 * 1000;
+
+async function emailCode(email: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(email.trim().toLowerCase()));
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function validRefusals(now: number): Record<string, number> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REFUSAL_KEY) || "{}") as Record<string, number>;
+    return Object.fromEntries(Object.entries(saved).filter(([, until]) => until > now));
+  } catch {
+    return {};
+  }
+}
+
+/** Recusa no formulário: nada foi enviado, então o código do e-mail fica só neste aparelho. */
+export async function rememberRefusal(email: string, now = Date.now()): Promise<void> {
+  const saved = { ...validRefusals(now), [await emailCode(email)]: now + REFUSAL_MS };
+  localStorage.setItem(REFUSAL_KEY, JSON.stringify(saved));
+}
+
+export async function wasRefused(email: string, now = Date.now()): Promise<boolean> {
+  return (await emailCode(email)) in validRefusals(now);
+}
+
+export const REFUSED_NOTICE =
+  "Este e-mail foi recusado por idade e não pode criar conta por 24 horas. Se você tem menos de 18 anos, peça para sua mãe, seu pai ou o responsável legal criar a conta dessa pessoa e abrir Crianças e adolescentes. Se você é uma pessoa adulta e errou a data, tente de novo depois desse prazo.";
+
 export const MINOR_NOTICE =
   "Quem tem menos de 18 anos usa o NeuroConecta por uma conta criada pela mãe, pelo pai ou pelo responsável legal. Peça para essa pessoa criar a conta dela e, no menu do usuário, abrir Crianças e adolescentes.";

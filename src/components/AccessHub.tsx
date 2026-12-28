@@ -91,7 +91,7 @@ export const AccessHub: React.FC = () => {
         <div>
           <h2 className="text-lg font-bold">Usuários & Acessos</h2>
           <p className="text-xs text-slate-300 mt-1">
-            Aprove perfis profissionais e escolha os módulos de cada perfil. Diagnóstico, diário e prontuários não aparecem aqui.
+            Aprove os pedidos de perfil e escolha os módulos de cada perfil. Diagnóstico, diário e prontuários não aparecem aqui.
           </p>
         </div>
       </div>

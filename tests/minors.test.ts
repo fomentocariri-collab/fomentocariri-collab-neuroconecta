@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canAccess, DEPENDENT_OVERRIDES, homeModule } from "../src/lib/access";
-import { adultOn, isAdult } from "../src/lib/age";
+import { adultOn, isAdult, rememberRefusal, wasRefused } from "../src/lib/age";
 import { messagesForAi } from "../src/lib/chatHistory";
 
 test("maioridade no dia certo, no fuso do Cariri", () => {
@@ -30,4 +30,25 @@ test("o nome da pessoa não vai para a IA", () => {
   ]);
   assert.ok(!JSON.stringify(sent).includes("Beatriz"));
   assert.deepEqual(sent.map((m) => m.content), ["oi", "e agora?", "Resposta da IA."]);
+});
+
+test("recusa por idade no formulário vale 24 horas e não guarda o e-mail", async () => {
+  const saved = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) },
+  });
+  try {
+    const now = Date.parse("2026-12-29T12:00:00Z");
+    const hour = 60 * 60 * 1000;
+    await rememberRefusal("Teen@x.com ", now);
+    assert.equal(await wasRefused("teen@x.com", now + 23 * hour), true);
+    assert.equal(await wasRefused("mae@x.com", now + hour), false);
+    assert.equal(await wasRefused("teen@x.com", now + 24 * hour), false);
+    assert.ok(![...saved.values()].join().toLowerCase().includes("teen"));
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });

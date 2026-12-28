@@ -12,8 +12,10 @@
    6. `supabase/migrations/20261228170000_permissoes_api.sql`
    7. `supabase/migrations/20261228190000_perfis_de_acesso.sql` (rode antes de publicar a versão do app que a usa)
    8. `supabase/migrations/20261228210000_musicoterapia.sql` (idem)
-   9. `supabase/migrations/20261228230000_consentimento_menores.sql`. Sempre o último: se rodar de novo qualquer um dos anteriores,
+   9. `supabase/migrations/20261228230000_consentimento_menores.sql`. Depois dos anteriores: se rodar de novo qualquer um deles,
       rode este outra vez. Publique o app logo depois, porque as contas ficam fechadas até a pessoa informar a data de nascimento.
+   10. `supabase/migrations/20261229010000_perfil_escolhido_uma_vez.sql`. Não precisa ser repetido.
+   11. `supabase/migrations/20261229020000_recusa_por_idade.sql`. Se rodar o item 9 de novo, rode este outra vez.
 3. Em **Settings > API Keys**, separe a chave pública (publishable) e a secreta (secret).
 
 ## 2. Configuração pública
@@ -49,6 +51,9 @@ Se o endereço do site mudar, atualize também o `vercel.json`.
 O SQL cadastra os dois termos como minuta (`conta` e `atendimento`). Enquanto forem minutas, só o superadmin consegue testar
 o cadastro de menores, com pessoas fictícias. Depois da revisão jurídica, cadastre em `public.consent_terms` uma versão nova
 de cada termo, com `approved_at = now()`. O texto de uma versão não pode ser alterado: para mudar, cadastre outra.
+
+Depois de uma recusa por idade, o mesmo e-mail não cria conta por 24 horas. Se uma pessoa adulta errou a data e não pode esperar,
+rode `DELETE FROM nc_private.age_refusals;` no SQL Editor: isso libera todos os e-mails recusados.
 
 ## 6. Conferir
 

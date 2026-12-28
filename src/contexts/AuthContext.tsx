@@ -5,7 +5,7 @@ import { UserProfile, UserRole } from "../types";
 import { auditService } from "../services/auditService";
 import { dataSyncService } from "../services/dataSyncService";
 import { handOffToOpener, readAuthCallback } from "../utils/authCallback";
-import { FREE_ROLES, normalizeRole } from "../lib/access";
+import { FREE_ROLES, localRole, normalizeRole } from "../lib/access";
 import { clearAuthTokens, purgeDeviceData } from "../utils/deviceData";
 import { LogoutDialog, type LogoutChoice } from "../components/LogoutDialog";
 
@@ -669,18 +669,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateProfile = async (partial: Partial<UserProfile>) => {
     if (!user) {
       // Offline guest update
-      setUserProfile((prev) => withoutAdmin({ ...prev, ...partial }));
+      // Sem conta não há perfil a escolher.
+      setUserProfile((prev) => withoutAdmin({ ...prev, ...partial, userRole: "visitante" }));
       return {};
     }
 
     const before = { ...userProfile };
+    // O perfil só vai ao servidor quando a pessoa pede: uma aba antiga não vira pedido sem querer.
+    const asksRole = !!partial.userRole && partial.userRole !== userProfile.userRole;
     const updated: UserProfile = {
       ...userProfile,
       ...partial,
       id: user.id,
       email: recordIdentity(user),
       // Perfil novo só vale depois que o servidor responder: ele pode virar um pedido de aprovação.
-      userRole: isOfflineMode ? unverifiedRole(partial.userRole ?? userProfile.userRole) : userProfile.userRole,
+      userRole: isOfflineMode ? localRole(userProfile.userRole, partial.userRole) : userProfile.userRole,
+      professionalRoleType: isOfflineMode ? undefined : userProfile.professionalRoleType,
       requestedRole: userProfile.requestedRole,
       isSuperAdmin: userProfile.isSuperAdmin,
     };
@@ -695,8 +699,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         id: user.id,
         preferred_name: updated.preferredName,
         pronouns: updated.pronouns,
-        user_role: partial.userRole ?? userProfile.userRole,
-        professional_role_type: updated.professionalRoleType,
+        ...(asksRole ? { user_role: partial.userRole, professional_role_type: partial.professionalRoleType ?? null } : {}),
         professional_register_number: updated.professionalRegisterNumber,
         diagnosis_status: updated.diagnosisStatus,
         support_level: updated.supportLevel,
@@ -712,12 +715,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { data: saved, error } = await supabase
         .from("profiles")
         .upsert(remotePayload, { onConflict: "id" })
-        .select("user_role, requested_role")
+        .select("user_role, requested_role, professional_role_type")
         .single();
 
       if (error) throw error;
-      const confirmed = { ...updated, userRole: saved.user_role, requestedRole: saved.requested_role || undefined };
-      setUserProfile((prev) => ({ ...prev, userRole: confirmed.userRole, requestedRole: confirmed.requestedRole }));
+      const confirmedRole = {
+        userRole: saved.user_role as UserRole,
+        requestedRole: (saved.requested_role || undefined) as UserRole | undefined,
+        professionalRoleType: saved.professional_role_type || undefined,
+      };
+      const confirmed: UserProfile = { ...updated, ...confirmedRole };
+      setUserProfile((prev) => ({ ...prev, ...confirmedRole }));
       localStorage.setItem(`neuroconecta_profile_${user.id}`, JSON.stringify(confirmed));
       await auditService.log({
         actorUserId: user.id,

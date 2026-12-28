@@ -29,6 +29,7 @@ export const AccountProvider: React.FC<{ children: React.ReactNode }> = ({ child
       let state: GateState = await consentService.myStatus();
       const informed = takeBirthDate();
       if (state === "undeclared" && informed) state = await consentService.declareBirthDate(informed);
+      if (state === "age_refused") await consentService.closeRefused();
       apply(id, state);
     } catch (e) {
       const message = e instanceof Error ? e.message : "";
@@ -50,6 +51,7 @@ export const AccountProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
     const state = await consentService.declareBirthDate(date);
+    if (state === "age_refused") await consentService.closeRefused();
     // Recarrega para buscar os registros, que até aqui estavam fechados.
     if (state === "adult") window.location.reload();
     else apply(id!, state);

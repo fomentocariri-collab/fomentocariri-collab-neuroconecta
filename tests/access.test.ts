@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { accessRole, canAccess, homeModule, MODULES, normalizeRole, ROLE_INFO, type AccessRole } from "../src/lib/access";
+import { accessRole, canAccess, homeModule, localRole, MODULES, normalizeRole, ROLE_INFO, type AccessRole } from "../src/lib/access";
 import type { UserProfile } from "../src/types";
 
 const roles = Object.keys(ROLE_INFO) as AccessRole[];
@@ -42,4 +42,13 @@ test("menu, títulos e tabela têm os mesmos módulos", () => {
   const inMenu = [...sidebar.matchAll(/^ {8}id: "(\w+)"/gm)].map((m) => m[1]).sort();
   const listed = MODULES.map((m) => m.id).filter((id) => id !== "psicologia" && id !== "musicoterapia_clinica").sort();
   assert.deepEqual(inMenu, listed);
+});
+
+test("na conta só do aparelho, o perfil se escolhe uma vez e só entre os livres", () => {
+  assert.equal(localRole("visitante", "cuidador"), "cuidador");
+  assert.equal(localRole("visitante", "psicologo"), "visitante");
+  assert.equal(localRole("pcd", "cuidador_familiar"), "pcd");
+  assert.equal(localRole("pcd", "visitante"), "pcd");
+  assert.equal(localRole("pcd", undefined), "pcd");
+  assert.equal(localRole("admin", "admin"), "visitante");
 });

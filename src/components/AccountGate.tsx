@@ -1,13 +1,14 @@
 import React, { useState } from "react";
 import type { GateState } from "../contexts/AccountContext";
 import { useCurrentUser } from "../contexts/AuthContext";
-import { isAdult, MINOR_NOTICE } from "../lib/age";
+import { isAdult, MINOR_NOTICE, REFUSED_NOTICE } from "../lib/age";
 import neuroconectaLogo from "../assets/logo";
 import { clearAuthTokens } from "../utils/deviceData";
 
 const MESSAGES: Partial<Record<GateState, { title: string; text: string }>> = {
   loading: { title: "Conferindo sua conta", text: "Só um momento." },
-  deleted: { title: "Este cadastro foi apagado", text: `${MINOR_NOTICE} Nenhum dado seu ficou guardado.` },
+  deleted: { title: "Este cadastro foi apagado", text: `${MINOR_NOTICE} Seus dados foram apagados. Ficou só um código do seu e-mail, que impede um novo cadastro por 24 horas.` },
+  age_refused: { title: "Este e-mail não pode criar conta agora", text: REFUSED_NOTICE },
   blocked_minor: {
     title: "Esta conta está bloqueada",
     text: `${MINOR_NOTICE} Se você tem 18 anos ou mais e errou a data, fale com o atendimento do NeuroConecta.`,
@@ -94,7 +95,7 @@ export const AccountGate: React.FC<{
           <div className="space-y-4">
             <h1 className="text-lg font-bold">Você tem menos de 18 anos?</h1>
             <p className="text-sm text-slate-300 leading-relaxed">{MINOR_NOTICE}</p>
-            {!isOfflineMode && <p className="text-sm text-slate-300 leading-relaxed">Se confirmar, este cadastro será encerrado.</p>}
+            {!isOfflineMode && <p className="text-sm text-slate-300 leading-relaxed">Se confirmar, este cadastro será encerrado e este e-mail não poderá criar conta por 24 horas.</p>}
             {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
             <button type="button" onClick={() => setAsMinor(false)} className={primary}>Errei a data, quero corrigir</button>
             <button
@@ -112,7 +113,7 @@ export const AccountGate: React.FC<{
           <div className="space-y-4">
             <h1 className="text-lg font-bold">{fixed.title}</h1>
             <p className="text-sm text-slate-300 leading-relaxed">{fixed.text}</p>
-            {state === "deleted" && <button type="button" onClick={leaveDeleted} className={primary}>Voltar ao início</button>}
+            {(state === "deleted" || state === "age_refused") && <button type="button" onClick={leaveDeleted} className={primary}>Voltar ao início</button>}
             {(state === "blocked_minor" || state === "dependent_paused") && (
               <button type="button" onClick={() => void signOut()} className={primary}>Sair</button>
             )}
