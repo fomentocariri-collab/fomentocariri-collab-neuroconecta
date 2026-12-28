@@ -198,6 +198,7 @@ export type ShareResourceType =
   | "rotina_escolar" 
   | "necessidades_sensoriais" 
   | "observacoes_cuidador"
+  | "recados_escola" // canal de recados: abre só a conversa, nada da conta
   | "diario_pessoal"; // Estritamente opcional com consentimento explícito, bloqueado por padrão
 
 export type SharePermission = "VIEW" | "CONTRIBUTE" | "EDIT";
@@ -218,6 +219,29 @@ export interface ShareGrant {
   updatedAt: string;
   revokedAt?: string;
   description?: string;
+  /** De quem são os dados: da própria conta, de outra pessoa adulta ou de menor. */
+  about?: "self" | "adult" | "minor";
+  /** O que foi declarado ao compartilhar dados de outra pessoa. */
+  authorization?: { statement: string; confirmedAt: string; confirmedBy: string };
+  familyName?: string;
+}
+
+/** Compartilhamento que outra pessoa fez para esta conta. */
+export type ReceivedGrant = Pick<ShareGrant, "id" | "subjectId" | "subjectName" | "resourceType" | "description" | "createdAt">;
+
+export interface SchoolChannel {
+  id: string;
+  /** Foi esta conta que abriu: fala como família. */
+  mine: boolean;
+  personName: string;
+  about?: ShareGrant["about"];
+  familyName: string;
+  schoolName: string;
+  schoolEmail?: string;
+  status: ShareGrant["status"];
+  createdAt: string;
+  lastAt: string;
+  unread: number;
 }
 
 export interface SensoryCheckinRecord {

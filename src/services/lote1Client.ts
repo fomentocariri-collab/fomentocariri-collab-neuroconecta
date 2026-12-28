@@ -70,7 +70,7 @@ export const Lote1Api = {
   },
 
   async createShareGrant(
-    grant: Omit<ShareGrant, "id" | "status" | "createdAt" | "updatedAt">,
+    grant: Omit<ShareGrant, "id" | "status" | "createdAt" | "updatedAt" | "authorization"> & { authorized?: boolean },
     profile: UserProfile
   ): Promise<ShareGrant> {
     const res = await confirmOnServer("/api/share-grants", { method: "POST", body: JSON.stringify(grant) });

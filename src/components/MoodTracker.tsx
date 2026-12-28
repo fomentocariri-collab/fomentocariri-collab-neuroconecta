@@ -1,3 +1,4 @@
+import { ROLE_INFO, type AccessRole } from "../lib/access";
 import React, { useState, useEffect } from "react";
 import {
   Smile,
@@ -269,7 +270,7 @@ export const MoodTracker: React.FC<MoodTrackerProps> = ({
           <div className="flex items-center gap-2">
             <UserCheck className="w-4 h-4 text-teal-400" />
             <span>
-              Autor: <strong>{userProfile.preferredName || "Você"}</strong> ({userProfile.userRole || "Pessoa no Centro"})
+              Autor: <strong>{userProfile.preferredName || "Você"}</strong> ({ROLE_INFO[userProfile.userRole as AccessRole]?.label || "Visitante"})
             </span>
           </div>
           <span className="text-[11px] text-slate-400 italic">

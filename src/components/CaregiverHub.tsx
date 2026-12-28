@@ -1,3 +1,4 @@
+import { ROLE_INFO, type AccessRole } from "../lib/access";
 import React, { useState, useEffect } from "react";
 import { 
   Users, 
@@ -11,13 +12,9 @@ import {
   School,
   Sparkles,
   History,
-  Send,
   AlertCircle,
-  Clock,
   CheckCircle2,
-  AlertTriangle,
   ShieldCheck,
-  Lightbulb,
 } from "lucide-react";
 import { CAREGIVER_GUIDE } from "../data/caregiverData";
 import { 
@@ -25,10 +22,10 @@ import {
   SupportLevel, 
   PeiDraftVersion, 
   SchoolFamilyMessage, 
-  SchoolFamilyNoteType,
   UserProfile 
 } from "../types";
 import { Lote1Api } from "../services/lote1Client";
+import { SchoolMessages } from "./SchoolMessages";
 import { withoutSamples } from "../utils/sampleData";
 import { notifyNotSaved } from "../utils/saveNotice";
 
@@ -96,13 +93,8 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
   const [newNote, setNewNote] = useState("");
   const [newTag, setNewTag] = useState("Observação");
 
-  // --- Escola-Família Messages State ---
-  const [schoolMessages, setSchoolMessages] = useState<SchoolFamilyMessage[]>([]);
-  const [newMsgContent, setNewMsgContent] = useState("");
-  const [newMsgType, setNewMsgType] = useState<SchoolFamilyNoteType>("ROUTINE_UPDATE");
-  const [msgSenderRole, setMsgSenderRole] = useState<"escola" | "familia">(
-    profile.userRole === "cuidador_educador" && profile.professionalRoleType === "educador" ? "escola" : "familia"
-  );
+  /** Recados de versões antigas, que ficavam presos na própria conta. */
+  const [oldNotes, setOldNotes] = useState<SchoolFamilyMessage[]>([]);
 
   // Load PEI Versions, School Messages, and Caregiver Observation logs
   const loadPeiVersions = async () => {
@@ -113,7 +105,7 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
 
   const loadSchoolMessages = async () => {
     const data = await Lote1Api.getSchoolFamilyMessages(subjectId, profile);
-    setSchoolMessages(data);
+    setOldNotes(data);
   };
 
   const loadCaregiverObservations = async () => {
@@ -246,31 +238,6 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
     setShowVersionHistory(false);
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMsgContent.trim()) return;
-
-    const msg: Omit<SchoolFamilyMessage, "id" | "createdAt" | "readByOtherContext"> = {
-      subjectId,
-      authorId: profile.email || "local-author",
-      authorName: profile.preferredName || (msgSenderRole === "escola" ? "Escola / Professor" : "Família"),
-      authorContext: msgSenderRole,
-      type: newMsgType,
-      title: `Recado (${newMsgType})`,
-      content: newMsgContent.trim(),
-      date: new Date().toLocaleDateString("pt-BR"),
-      time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
-    };
-
-    try {
-      await Lote1Api.createSchoolFamilyMessage(msg, profile);
-    } catch {
-      return; // o aviso já está na tela e o texto digitado continua no formulário
-    }
-    setNewMsgContent("");
-    await loadSchoolMessages();
-  };
-
   const generateFormattedPeiText = () => {
     return `=====================================================
 PROPOSTA PRELIMINAR DE PEI (MINUTA PEDAGÓGICA)
@@ -383,7 +350,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
           }`}
         >
           <School className="w-4 h-4 text-cyan-400" />
-          <span>Comunicação Bidirecional Escola-Família</span>
+          <span>Recados Família e Escola</span>
         </button>
       </div>
 
@@ -547,7 +514,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
           <div className="p-3 bg-teal-950/40 border border-teal-800/60 rounded-xl flex items-start sm:items-center gap-2.5 text-xs text-teal-200">
             <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0 mt-0.5 sm:mt-0" />
             <span className="leading-relaxed">
-              <strong>Garantia de Integridade Documental:</strong> O PEI <em>nunca</em> é modificado de maneira automatizada por questionários, testes ou autoavaliações do usuário. Qualquer adaptação incorporada exige ação e revisão humana consciente pelo educador ou familiar, e o acesso pedagógico por terceiros é estritamente condicionado ao ShareGrant ativo.
+              <strong>Garantia de Integridade Documental:</strong> O PEI <em>nunca</em> é modificado de maneira automatizada por questionários, testes ou autoavaliações do usuário. Qualquer adaptação incorporada exige ação e revisão humana consciente pelo educador ou familiar, e outra pessoa só vê o PEI se você compartilhar com ela.
             </span>
           </div>
 
@@ -637,7 +604,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-400">
-                          Criada em: {new Date(v.createdAt).toLocaleDateString("pt-BR")} por {v.createdBy} ({v.creatorRole})
+                          Criada em: {new Date(v.createdAt).toLocaleDateString("pt-BR")} por {v.createdBy} ({ROLE_INFO[v.creatorRole as AccessRole]?.label ?? "Escola"})
                         </p>
                       </div>
 
@@ -803,7 +770,7 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
                   rows={2}
                   value={peiClinicalDiagnosis}
                   onChange={(e) => setPeiClinicalDiagnosis(e.target.value)}
-                  placeholder="Ex: Laudo neurológico aponta CID-11 6A02. Recomenda-se acompanhamento multidisciplinar e flexibilização de tempo de avaliação."
+                  placeholder="Ex: O laudo recomenda mais tempo nas provas e acompanhamento de fonoaudiologia."
                   className="w-full px-3.5 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-100"
                 />
               </div>
@@ -812,177 +779,22 @@ Data de emissão: ${new Date().toLocaleDateString("pt-BR")} via NeuroConecta.
         </div>
       )}
 
-      {/* TAB 3: COMUNICAÇÃO ESCOLA-FAMÍLIA */}
+      {/* TAB 3: RECADOS ESCOLA-FAMÍLIA */}
       {activeTab === "escola" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 animate-fadeIn">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div className="space-y-1">
-              <span className="px-2.5 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800 text-xs font-bold">
-                Canal Oficial de Alinhamento Bidirecional
-              </span>
-              <h2 className="text-xl font-bold text-slate-100 mt-1">
-                Comunicação Escola & Família
-              </h2>
-              <p className="text-xs text-slate-400">
-                Recados pontuais sobre rotina, alimentação, bem-estar e eventos pedagógicos.
-              </p>
-            </div>
-
-            {/* Role switch in message send */}
-            <div className="flex items-center gap-2 text-xs bg-slate-950 p-1.5 rounded-xl border border-slate-800">
-              <span className="text-slate-400 pl-2">Estou enviando como:</span>
-              <button
-                onClick={() => setMsgSenderRole("familia")}
-                className={`px-3 py-1 rounded-lg font-bold transition ${
-                  msgSenderRole === "familia" ? "bg-amber-600 text-white" : "text-slate-400"
-                }`}
-              >
-                Família
-              </button>
-              <button
-                onClick={() => setMsgSenderRole("escola")}
-                className={`px-3 py-1 rounded-lg font-bold transition ${
-                  msgSenderRole === "escola" ? "bg-cyan-600 text-white" : "text-slate-400"
-                }`}
-              >
-                Escola / Prof.
-              </button>
-            </div>
-          </div>
-
-          {/* Princípio de Comunicação Objetiva e Não Patologizante (Item 18 do Adendo) */}
-          <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-2xl space-y-2 text-xs">
-            <div className="flex items-center justify-between text-teal-400 font-bold">
-              <span className="flex items-center gap-1.5">
-                <Lightbulb className="w-4 h-4 text-teal-400" />
-                Diretriz Pedagógica: Descrição Objetiva e Não Acusatória
-              </span>
-              <span className="text-[10px] text-slate-400">Comunicação Colaborativa</span>
-            </div>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              Evite termos patologizantes como <em>"comportamento inadequado"</em> ou <em>"não colaborou"</em>. Descreva fatos observáveis e o contexto ambiental (ex.: <em>"Durante atividade com ruído no pátio, houve dificuldade de permanência e necessidade de pausa sensorial."</em>).
-            </p>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              <span className="text-[10px] text-slate-400 self-center">Sugestões de redação respeitosa:</span>
-              {[
-                "Pausa sensorial após momento de ruído",
-                "Ótima resposta com passo a passo ilustrado",
-                "Necessidade de aviso prévio de 5 min para transição",
-                "Bateria social reduzida hoje; preferiu apoio individual",
-                "Participação entusiasmada na atividade em duplas",
-              ].map((chip, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setNewMsgContent((prev) => (prev ? `${prev} ${chip}.` : `${chip}.`))}
-                  className="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-teal-300 text-[10px] font-medium rounded-lg border border-slate-800 transition"
-                >
-                  + {chip}
-                </button>
+        <>
+          <SchoolMessages />
+          {oldNotes.length > 0 && (
+            <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-3">
+              <h2 className="font-bold text-slate-100">Anotações antigas</h2>
+              <p className="text-sm text-slate-400">Foram escritas antes de existir a conversa com a escola. Ninguém recebeu; só você vê.</p>
+              {oldNotes.map((n) => (
+                <p key={n.id} className="p-3 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200">
+                  <strong>{n.date}:</strong> {n.content}
+                </p>
               ))}
-            </div>
-          </div>
-
-          {/* New Message Form */}
-          <form onSubmit={handleSendMessage} className="p-4 bg-slate-950 border border-slate-800 rounded-2xl space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
-                <Send className="w-3.5 h-3.5" /> Registrar Novo Recado
-              </h3>
-
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-400">Tipo de Nota:</span>
-                <select
-                  value={newMsgType}
-                  onChange={(e) => setNewMsgType(e.target.value as SchoolFamilyNoteType)}
-                  className="px-2.5 py-1 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-200"
-                >
-                  <option value="ROUTINE_UPDATE">Atualização de Rotina</option>
-                  <option value="SCHOOL_NOTE">Nota da Escola</option>
-                  <option value="FAMILY_NOTE">Nota da Família</option>
-                  <option value="ACCOMMODATION_REQUEST">Solicitação de Acomodação</option>
-                  <option value="ACCOMMODATION_FEEDBACK">Feedback de Acomodação</option>
-                  <option value="SUPPORT_STRATEGY">Estratégia de Suporte</option>
-                  <option value="MEETING_NOTE">Anotação de Reunião</option>
-                </select>
-              </div>
-            </div>
-
-            <textarea
-              rows={2}
-              required
-              placeholder={
-                msgSenderRole === "escola"
-                  ? "Ex: Hoje participou muito bem da aula de ciências. Teve leve desconforto com barulho no recreio, mas usou fone e regulou-se rápido..."
-                  : "Ex: Não dormiu bem esta noite devido a uma gripe leve. Pode estar com a bateria social mais baixa hoje..."
-              }
-              value={newMsgContent}
-              onChange={(e) => setNewMsgContent(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100"
-            />
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition shadow"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Enviar Recado</span>
-              </button>
-            </div>
-          </form>
-
-          {/* Messages Feed */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Recados Registrados ({schoolMessages.length})
-            </h3>
-
-            {schoolMessages.length === 0 ? (
-              <p className="p-6 text-center text-xs text-slate-500 bg-slate-950 rounded-2xl border border-slate-800">
-                Nenhum recado trocado ainda neste canal.
-              </p>
-            ) : (
-              schoolMessages.map((msg) => {
-                const isSchool = msg.authorContext === "escola";
-                return (
-                  <div
-                    key={msg.id}
-                    className={`p-4 rounded-2xl border transition ${
-                      isSchool
-                        ? "bg-slate-950 border-cyan-900/60"
-                        : "bg-slate-950 border-amber-900/60"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                            isSchool
-                              ? "bg-cyan-950 text-cyan-300 border border-cyan-800"
-                              : "bg-amber-950 text-amber-300 border border-amber-800"
-                          }`}
-                        >
-                          {isSchool ? "🏫 Escola" : "👨‍👩‍👧 Família"}
-                        </span>
-                        <span className="text-xs font-bold text-slate-200">{msg.authorName}</span>
-                        <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-slate-400">
-                          {msg.type}
-                        </span>
-                      </div>
-
-                      <span className="text-[10px] text-slate-500 flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> {msg.date} às {msg.time}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-200 mt-2 leading-relaxed">{msg.content}</p>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
+            </section>
+          )}
+        </>
       )}
     </div>
   );

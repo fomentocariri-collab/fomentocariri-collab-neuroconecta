@@ -263,7 +263,7 @@ export const PentatonicPianoAm: React.FC<PentatonicPianoAmProps> = ({ isDark = t
                 transform: isAtiva ? "scale(0.96)" : "scale(1)",
                 filter: isAtiva ? "brightness(1.28) saturate(1.15)" : "none"
               }}
-              className="flex-1 flex flex-col justify-end items-center pb-4 sm:pb-6 rounded-2xl cursor-pointer transition-all duration-75 text-white active:outline-none focus:outline-none relative group border border-white/10"
+              className="flex-1 flex flex-col justify-end items-center pb-4 sm:pb-6 rounded-2xl cursor-pointer transition-all duration-75 text-white/95 active:outline-none focus:outline-none relative group border border-white/10"
               title={`${item.nota} (${item.freq} Hz) - Tecla ${item.tecla}`}
             >
               {/* Nome da nota musical */}
@@ -278,13 +278,13 @@ export const PentatonicPianoAm: React.FC<PentatonicPianoAmProps> = ({ isDark = t
 
               {/* Tecla numérica de atalho */}
               <span
-                className="mt-1 px-1.5 py-0.5 rounded text-[11px] sm:text-xs font-semibold bg-black/30 text-white/90"
+                className="mt-1 px-1.5 py-0.5 rounded text-[11px] sm:text-xs font-semibold bg-black/60 text-white/95"
               >
                 {item.tecla}
               </span>
 
               {/* Frequência precisa (visível no hover ou quando ativa) */}
-              <span className="text-[10px] text-white/75 mt-0.5 font-mono hidden sm:inline">
+              <span className="text-[10px] text-white/95 mt-0.5 font-mono hidden sm:inline">
                 {item.freq.toFixed(0)} Hz
               </span>
             </button>

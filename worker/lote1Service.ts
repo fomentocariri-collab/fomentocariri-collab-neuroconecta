@@ -81,6 +81,18 @@ const DIARY_RESOURCE = {
   school_note: "rotina_escolar",
 } as const satisfies Record<string, ShareResourceType>;
 
+/** O que a pessoa declarou ao compartilhar dados de outra. Fica junto da concessão, como comprovante. */
+async function authorizationFor({ actor }: Context, about: "self" | "adult" | "minor", authorized: boolean) {
+  if (about === "self") return undefined;
+  if (!authorized) {
+    throw new HttpError(400, about === "minor" ? "Confirme que você é responsável legal e autoriza." : "Confirme que a pessoa concordou.");
+  }
+  if (about === "minor" && !(await actor.minorsAllowed?.())) {
+    throw new ForbiddenError("Compartilhar dados de criança ou adolescente ainda não está disponível: o termo de autorização está em revisão.");
+  }
+  return { statement: about === "minor" ? "responsavel_legal_autoriza" : "pessoa_adulta_concordou", confirmedAt: now(), confirmedBy: actor.id };
+}
+
 // --- SHARE GRANTS SERVICE ---
 export const ShareGrantsService = {
   async list(ctx: Context, subjectId: string): Promise<ShareGrant[]> {
@@ -93,8 +105,11 @@ export const ShareGrantsService = {
       throw new ForbiddenError("Contas de crianças e adolescentes não compartilham registros.");
     }
     const subjectId = ctx.actor.email ?? ctx.actor.id;
+    const { authorized, ...fields } = body;
+    const authorization = await authorizationFor(ctx, body.about, authorized);
     const grant: ShareGrant = {
-      ...body,
+      ...fields,
+      authorization,
       id: newId("grant"),
       subjectId,
       grantedBy: subjectId,
@@ -107,10 +122,23 @@ export const ShareGrantsService = {
     return grant;
   },
 
+  /** O que outras pessoas abriram para esta conta. Os recados têm tela própria. */
+  async received(ctx: Context) {
+    if (!ctx.actor.email) return [];
+    const grants = await ctx.store.grantsTo<ShareGrant>(ctx.actor.email);
+    return grants
+      .filter((g) => g.resourceType !== "recados_escola")
+      .map(({ id, subjectId, subjectName, resourceType, description, createdAt }) => ({
+        id, subjectId, subjectName, resourceType, description, createdAt,
+      }));
+  },
+
   async revoke(ctx: Context, grantId: string): Promise<ShareGrant | null> {
     const grant = await ctx.store.get<ShareGrant>("share_grant", grantId);
     // Concessão de outra pessoa responde como inexistente, para não confirmar que ela existe.
-    if (!grant || !isSameUser(ctx.actor, grant.subjectId)) return null;
+    // Na conversa com a escola, os dois lados podem encerrar.
+    const received = grant?.resourceType === "recados_escola" && isSameUser(ctx.actor, grant.grantedToId);
+    if (!grant || !(isSameUser(ctx.actor, grant.subjectId) || received)) return null;
 
     const revoked: ShareGrant = { ...grant, status: "revoked", revokedAt: now(), updatedAt: now() };
     await audit(ctx, "REVOKE_PERMISSION", "ShareGrant", grant.subjectId, grant.context, grantId);
@@ -199,32 +227,37 @@ export const SensoryRecordsService = {
 };
 
 // --- FUNCTIONAL SUPPORT PLAN SERVICE ---
-async function readPlan(store: RecordStore, subjectId: string): Promise<FunctionalSupportPlan> {
-  const saved = await store.get<FunctionalSupportPlan>("functional_plan", subjectKey(subjectId));
-  if (saved) return saved;
-  // Plano novo começa em branco: só a pessoa sabe o que vale para ela.
-  return {
-    id: `plan-${subjectId}`,
-    subjectId,
-    version: 1,
-    updatedAt: now(),
-    updatedBy: subjectId,
-    communicationPreferences: [],
-    sensoryOverloadSigns: [],
-    helpfulStrategies: [],
-    whatToAvoid: [],
-    transitionAlerts: "",
-    breakRequestProtocol: "",
-    schoolAccommodationsAgreed: [],
-    authorizedSupportContacts: [],
-  };
-}
+/** Plano novo começa em branco: só a pessoa sabe o que vale para ela. */
+const blankPlan = (subjectId: string): FunctionalSupportPlan => ({
+  id: `plan-${subjectId}`,
+  subjectId,
+  version: 1,
+  updatedAt: now(),
+  updatedBy: subjectId,
+  communicationPreferences: [],
+  sensoryOverloadSigns: [],
+  helpfulStrategies: [],
+  whatToAvoid: [],
+  transitionAlerts: "",
+  breakRequestProtocol: "",
+  schoolAccommodationsAgreed: [],
+  authorizedSupportContacts: [],
+});
+
+const readPlan = async (store: RecordStore, subjectId: string): Promise<FunctionalSupportPlan> =>
+  (await store.get<FunctionalSupportPlan>("functional_plan", subjectKey(subjectId))) ?? blankPlan(subjectId);
 
 export const FunctionalPlanService = {
   async get(ctx: Context, subjectId: string): Promise<FunctionalSupportPlan> {
-    await assertAccess(ctx, subjectId, "plano_funcional");
-    await audit(ctx, "READ_FUNCTIONAL_PLAN", "FunctionalSupportPlan", subjectId, "apoio_individual");
-    return readPlan(ctx.store, subjectId);
+    if (await canAccess(ctx, subjectId, "plano_funcional")) {
+      await audit(ctx, "READ_FUNCTIONAL_PLAN", "FunctionalSupportPlan", subjectId, "apoio_individual");
+      return readPlan(ctx.store, subjectId);
+    }
+    // Quem recebeu só as estratégias de comunicação vê só essa parte do plano.
+    await assertAccess(ctx, subjectId, "estrategias_comunicacao");
+    await audit(ctx, "READ_FUNCTIONAL_PLAN", "FunctionalSupportPlan", subjectId, "estrategias_comunicacao");
+    const plan = await readPlan(ctx.store, subjectId);
+    return { ...blankPlan(subjectId), version: plan.version, updatedAt: plan.updatedAt, communicationPreferences: plan.communicationPreferences };
   },
 
   async update(ctx: Context, body: z.output<typeof schema.functionalPlanBody>): Promise<FunctionalSupportPlan> {
@@ -276,18 +309,108 @@ export const PeiService = {
   },
 };
 
+// --- CANAIS DE RECADO ESCOLA-FAMÍLIA ---
+// Cada canal é uma concessão, sobre uma pessoa e para uma conta da escola. Os recados pertencem ao canal,
+// e não à conta da família: assim a professora de um filho não lê os recados do outro.
+const isChannelId = (id: string) => id.startsWith("grant-");
+
+async function channelFor({ actor, store }: Context, id: string, write: boolean): Promise<{ grant: ShareGrant; mine: boolean }> {
+  const grant = await store.get<ShareGrant>("share_grant", id);
+  if (grant?.resourceType === "recados_escola") {
+    const mine = isSameUser(actor, grant.subjectId);
+    const active = grant.status === "active";
+    if (mine && write && !active) throw new ForbiddenError("Este canal foi encerrado. Abra outro para voltar a conversar.");
+    if (mine || (active && isSameUser(actor, grant.grantedToId))) return { grant, mine };
+  }
+  throw new ForbiddenError();
+}
+
+export const SchoolChannelsService = {
+  async list(ctx: Context) {
+    const own = await ctx.store.list<ShareGrant>("share_grant", ownIds(ctx.actor));
+    const received = ctx.actor.email ? await ctx.store.grantsTo<ShareGrant>(ctx.actor.email) : [];
+    const grants = [...new Map([...own, ...received].map((g) => [g.id, g])).values()].filter((g) => g.resourceType === "recados_escola");
+    const messages = grants.length
+      ? await ctx.store.list<SchoolFamilyMessage>("school_family_message", grants.map((g) => g.id))
+      : [];
+    return grants.map((g) => {
+      const mine = isSameUser(ctx.actor, g.subjectId);
+      const inside = messages.filter((m) => m.subjectId === g.id);
+      return {
+        id: g.id,
+        mine,
+        personName: g.subjectName ?? "",
+        about: g.about,
+        familyName: g.familyName ?? "Família",
+        schoolName: g.grantedToName,
+        schoolEmail: mine ? g.grantedToId : undefined,
+        status: g.status,
+        createdAt: g.createdAt,
+        lastAt: inside[0]?.createdAt ?? g.createdAt,
+        unread: inside.filter((m) => !m.readByOtherContext && m.authorContext === (mine ? "escola" : "familia")).length,
+      };
+    });
+  },
+
+  async create(ctx: Context, body: z.output<typeof schema.channelBody>): Promise<ShareGrant> {
+    const { actor, store } = ctx;
+    if (actor.status !== "adult") throw new ForbiddenError("Contas de crianças e adolescentes não abrem conversa com a escola.");
+    if (["cuidador_educador", "psicologo", "profissional_apoio"].includes(actor.role)) {
+      throw new ForbiddenError("Quem abre a conversa é a família. Peça que informe o e-mail da sua conta.");
+    }
+    if (isSameUser(actor, body.schoolEmail)) throw new HttpError(400, "Informe o e-mail da conta da escola, não o seu.");
+    const authorization = await authorizationFor(ctx, body.about, body.authorized);
+    const subjectId = actor.email ?? actor.id;
+    const grant: ShareGrant = {
+      id: newId("grant"),
+      subjectId,
+      subjectName: body.personName,
+      familyName: actor.name,
+      grantedBy: subjectId,
+      grantedToName: body.schoolName,
+      grantedToId: body.schoolEmail,
+      relationship: "escola",
+      context: "escola_educador",
+      resourceType: "recados_escola",
+      permission: "CONTRIBUTE",
+      status: "active",
+      about: body.about,
+      authorization,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    await audit(ctx, "OPEN_SCHOOL_CHANNEL", "ShareGrant", subjectId, authorization?.statement ?? "proprio_titular", grant.id);
+    await store.insert("share_grant", grant.id, subjectId, grant);
+    return grant;
+  },
+
+  /** Marca como lidos os recados que o outro lado escreveu. */
+  async markRead(ctx: Context, id: string): Promise<void> {
+    const { mine } = await channelFor(ctx, id, false);
+    const messages = await ctx.store.list<SchoolFamilyMessage>("school_family_message", [id]);
+    const unread = messages.filter((m) => !m.readByOtherContext && m.authorContext === (mine ? "escola" : "familia"));
+    await Promise.all(
+      unread.map((m) => ctx.store.put("school_family_message", m.id, id, { ...m, readByOtherContext: true }))
+    );
+  },
+};
+
 // --- SCHOOL-FAMILY BIDIRECTIONAL COMMUNICATION SERVICE ---
 export const SchoolFamilyCommService = {
   async list(ctx: Context, subjectId: string): Promise<SchoolFamilyMessage[]> {
-    await assertAccess(ctx, subjectId, "rotina_escolar");
+    if (isChannelId(subjectId)) await channelFor(ctx, subjectId, false);
+    else await assertAccess(ctx, subjectId, "rotina_escolar");
     await audit(ctx, "READ_SCHOOL_FAMILY_MESSAGES", "SchoolFamilyMessage", subjectId, "rotina_escolar");
     return ctx.store.list("school_family_message", [subjectId]);
   },
 
   async create(ctx: Context, body: z.output<typeof schema.schoolFamilyBody>): Promise<SchoolFamilyMessage> {
-    await assertAccess(ctx, body.subjectId, "rotina_escolar", true);
+    const channel = isChannelId(body.subjectId) ? await channelFor(ctx, body.subjectId, true) : null;
+    if (!channel) await assertAccess(ctx, body.subjectId, "rotina_escolar", true);
     const message: SchoolFamilyMessage = {
       ...body,
+      // No canal, quem abriu é a família e quem recebeu é a escola: ninguém escolhe por qual lado fala.
+      authorContext: channel ? (channel.mine ? "familia" : "escola") : body.authorContext,
       id: newId("msg"),
       authorId: ctx.actor.id,
       authorName: ctx.actor.name,

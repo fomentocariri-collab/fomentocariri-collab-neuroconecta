@@ -24,6 +24,8 @@ import {
   ShieldCheck
 } from "lucide-react";
 import { useAccess } from "../contexts/AccessContext";
+import { useCurrentUser } from "../contexts/AuthContext";
+import { useUnreadMessages } from "../services/schoolMessages";
 import { NavTab } from "./Navbar";
 import { ASSISTANT_LABEL } from "../lib/assistant";
 
@@ -188,6 +190,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isDark = true,
 }) => {
   const { can } = useAccess();
+  const { user, isOfflineMode } = useCurrentUser();
+  const unread = useUnreadMessages(!!user && !isOfflineMode && can("cuidador"));
 
   const handleSelectTab = (id: NavTab) => {
     setActiveTab(id);
@@ -310,6 +314,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       >
                         {item.label}
                       </span>
+                      {item.id === "cuidador" && unread > 0 && (
+                        <span
+                          aria-label={`${unread} ${unread === 1 ? "recado novo" : "recados novos"}`}
+                          className={`px-1.5 rounded-full bg-teal-600 text-white text-[11px] font-bold ${isCollapsed ? "lg:absolute lg:top-1 lg:right-2" : "ml-auto"}`}
+                        >
+                          {unread}
+                        </span>
+                      )}
 
                       {/* Floating Tooltip for Desktop Collapsed State */}
                       {isCollapsed && (

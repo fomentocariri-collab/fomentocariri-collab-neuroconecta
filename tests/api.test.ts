@@ -6,7 +6,8 @@ import { handleRequest, type Dependencies } from "../worker/index";
 import type { DependentAccounts } from "../worker/dependents";
 import { DuplicateError, subjectKey, type AuditEvent, type RecordStore } from "../worker/records";
 
-const actor = (id: string, role = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, role, status: "adult" });
+let termApproved = true;
+const actor = (id: string, role = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, role, status: "adult", minorsAllowed: async () => termApproved });
 const people: Record<string, Actor> = {
   ana: actor("ana"),
   escola: actor("escola", "cuidador_educador"),
@@ -33,6 +34,11 @@ const memory: RecordStore = {
   async list(kind, subjectIds) {
     const keys = subjectIds.map(subjectKey);
     return structuredClone(rows.filter((r) => r.kind === kind && keys.includes(r.subjectId)).map((r) => r.data)).reverse();
+  },
+  async grantsTo(email) {
+    return structuredClone(
+      rows.filter((r) => r.kind === "share_grant" && r.data.grantedToId === subjectKey(email) && r.data.status === "active").map((r) => r.data)
+    );
   },
   async insert(kind, id, subjectId, data) {
     if (rows.some((r) => r.kind === kind && r.id === id)) throw new DuplicateError();
@@ -312,4 +318,73 @@ test("só o responsável troca a senha do dependente", async () => {
   const path = "/api/dependents/00000000-0000-0000-0000-000000000001/password";
   assert.equal((await call("intruso", "POST", path, { password: "outra12345" })).status, 404);
   assert.equal((await call("ana", "POST", path, { password: "outra12345" })).status, 200);
+});
+
+const channelTo = (schoolEmail: string, extra = {}) => ({
+  personName: "Bia", about: "minor", authorized: true, schoolName: "Escola", schoolEmail, ...extra,
+});
+const recado = (subjectId: string, content: string) => ({
+  subjectId, authorContext: "escola", type: "ROUTINE_UPDATE", title: "Recado", content, date: "28/12", time: "10:00",
+});
+
+test("recado: chega à escola, volta à família e ninguém mais lê", async () => {
+  const id = (await call("ana", "POST", "/api/school-channels", channelTo("Escola@x.com"))).body.channel.id;
+  const other = (await call("ana", "POST", "/api/school-channels", channelTo("intruso@x.com", { personName: "Leo" }))).body.channel.id;
+  const url = `/api/school-family-comm/${id}`;
+
+  const sent = await call("ana", "POST", "/api/school-family-comm", recado(id, "dormiu pouco"));
+  assert.equal(sent.body.message.authorContext, "familia", "o lado de quem escreve vem do canal");
+  let [channel] = (await call("escola", "GET", "/api/school-channels")).body.channels;
+  assert.deepEqual([channel.personName, channel.unread, channel.mine, channel.schoolEmail], ["Bia", 1, false, undefined]);
+  assert.equal((await call("escola", "GET", url)).body.messages[0].content, "dormiu pouco");
+  await call("escola", "PATCH", `/api/school-channels/${id}/read`);
+  assert.equal((await call("ana", "GET", url)).body.messages[0].readByOtherContext, true);
+
+  assert.equal((await call("escola", "POST", "/api/school-family-comm", recado(id, "usou o fone"))).body.message.authorContext, "escola");
+  channel = (await call("ana", "GET", "/api/school-channels")).body.channels.find((c: any) => c.id === id);
+  assert.equal(channel.unread, 1);
+
+  // A escola de um filho não vê a conversa do outro, nem o restante da conta da família.
+  for (const [method, path, body] of [
+    ["GET", url], ["PATCH", `/api/school-channels/${id}/read`], ["POST", "/api/school-family-comm", recado(id, "x")],
+  ] as [string, string, unknown?][]) {
+    assert.equal((await call("intruso", method, path, body)).status, 403, `${method} ${path}`);
+  }
+  assert.deepEqual((await call("intruso", "GET", "/api/school-channels")).body.channels.map((c: any) => c.id), [other]);
+  for (const path of [diary, "/api/pei/versions/ana@x.com", "/api/functional-plan/ana@x.com", "/api/school-family-comm/ana@x.com"]) {
+    assert.equal((await call("escola", "GET", path)).status, 403, path);
+  }
+
+  assert.equal((await call("escola", "PATCH", `/api/share-grants/${id}/revoke`)).status, 200);
+  assert.equal((await call("escola", "GET", url)).status, 403);
+  assert.equal((await call("ana", "POST", "/api/school-family-comm", recado(id, "x"))).status, 403);
+  assert.equal((await call("ana", "GET", url)).body.messages.length, 2, "a família continua com o histórico");
+});
+
+test("conversa sobre menor exige responsável e termo aprovado; escola e criança não abrem", async () => {
+  const open = (who: string, extra = {}) => call(who, "POST", "/api/school-channels", channelTo("escola@x.com", extra));
+  assert.equal((await open("ana", { authorized: false })).status, 400);
+  assert.equal((await open("escola", { schoolEmail: "ana@x.com" })).status, 403);
+  assert.equal((await open("filho")).status, 403);
+  assert.equal((await open("ana", { schoolEmail: "ana@x.com" })).status, 400);
+  termApproved = false;
+  assert.equal((await open("ana")).status, 403);
+  assert.equal((await call("ana", "POST", "/api/share-grants", { ...grantTo("escola@x.com", "rotina_escolar"), about: "minor", authorized: true })).status, 403);
+  assert.equal((await open("ana", { about: "self", authorized: false })).status, 201);
+  termApproved = true;
+  const { channel } = (await open("ana")).body;
+  assert.equal(channel.authorization.statement, "responsavel_legal_autoriza");
+});
+
+test("compartilhado comigo: mostra só o que está ativo, e estratégias de comunicação abrem só essa parte", async () => {
+  const plan = (await call("ana", "GET", "/api/functional-plan/ana@x.com")).body.plan;
+  await call("ana", "PUT", "/api/functional-plan/ana@x.com", { ...plan, communicationPreferences: ["por escrito"], whatToAvoid: ["gritos"] });
+  const g = (await call("ana", "POST", "/api/share-grants", grantTo("escola@x.com", "estrategias_comunicacao"))).body.grant;
+  assert.deepEqual((await call("escola", "GET", "/api/shared-with-me")).body.grants.map((x: any) => x.id), [g.id]);
+  assert.deepEqual((await call("intruso", "GET", "/api/shared-with-me")).body.grants, []);
+  const seen = (await call("escola", "GET", "/api/functional-plan/ana@x.com")).body.plan;
+  assert.deepEqual([seen.communicationPreferences, seen.whatToAvoid], [["por escrito"], []]);
+  await call("ana", "PATCH", `/api/share-grants/${g.id}/revoke`);
+  assert.deepEqual((await call("escola", "GET", "/api/shared-with-me")).body.grants, []);
+  assert.equal((await call("escola", "GET", "/api/functional-plan/ana@x.com")).status, 403);
 });

@@ -189,7 +189,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-amber-400" />
                 <span>
-                  <strong>Modo de Exploração Ativo:</strong> Seus dados estão salvos localmente neste navegador. Para garantir persistência canônica e isolamento LGPD entre dispositivos, conecte sua conta.
+                  <strong>Você está conhecendo o app.</strong> O que você escrever fica só neste aparelho. Para guardar e ver em outro aparelho, entre com a sua conta.
                 </span>
               </div>
               <button

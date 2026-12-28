@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { ShareGrant, ShareResourceType, ShareContext, UserProfile } from "../types";
 import { Lote1Api } from "../services/lote1Client";
+import { AboutPersonFields, type About } from "./AboutPersonFields";
+import { SharedWithMe } from "./SharedWithMe";
 
 interface ShareManagerModalProps {
   isOpen: boolean;
@@ -32,6 +34,9 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
   const [grants, setGrants] = useState<ShareGrant[]>([]);
   const [loading, setLoading] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [view, setView] = useState<"mine" | "received">("mine");
+  const [about, setAbout] = useState<About>("self");
+  const [authorized, setAuthorized] = useState(false);
 
   // Form State
   const [grantedToName, setGrantedToName] = useState("");
@@ -83,6 +88,8 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
           context,
           resourceType,
           permission: "VIEW",
+          about,
+          authorized,
           description: description.trim() || undefined,
         },
         userProfile
@@ -93,6 +100,8 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
       setDescription("");
       setShowAddForm(false);
       setConfirmedPersonalDiary(false);
+      setAbout("self");
+      setAuthorized(false);
       setActionError(null);
       setActionStatus("Permissão concedida com sucesso!");
       setTimeout(() => setActionStatus(null), 3000);
@@ -129,6 +138,8 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
         return "🏫 Rotina e Acomodações Escolares";
       case "observacoes_cuidador":
         return "👨‍👩‍👧 Observações de Cuidador";
+      case "recados_escola":
+        return "✉️ Recados com a escola";
       case "diario_pessoal":
         return "🔒 Diário Íntimo Pessoal (Altamente Reservado)";
       default:
@@ -179,6 +190,26 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
 
         {/* Content */}
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6 flex-1">
+          <div className="flex gap-2" role="tablist">
+            {([["mine", "O que eu compartilho"], ["received", "Compartilhado comigo"]] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={view === id}
+                onClick={() => setView(id)}
+                className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-bold border ${
+                  view === id ? "bg-teal-600 border-teal-500 text-white" : "bg-slate-950 border-slate-700 text-slate-300"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {view === "received" ? (
+            <SharedWithMe labelOf={getResourceLabel} />
+          ) : (<>
           {actionStatus && (
             <div className="p-3 bg-emerald-950/80 border border-emerald-700 text-emerald-300 rounded-xl text-xs font-semibold flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4" /> {actionStatus}
@@ -293,6 +324,15 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
                   </select>
                 </div>
               </div>
+
+              <AboutPersonFields
+                about={about}
+                authorized={authorized}
+                onChange={(a, ok) => {
+                  setAbout(a);
+                  setAuthorized(ok);
+                }}
+              />
 
               {resourceType === "diario_pessoal" && (
                 <div className="p-3 bg-amber-950/60 border border-amber-700/80 rounded-xl text-xs text-amber-200 space-y-2">
@@ -424,6 +464,7 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
               })
             )}
           </div>
+          </>)}
         </div>
 
         {/* Footer */}

@@ -6,6 +6,9 @@ const long = z.string().max(10_000);
 const list = z.array(z.string().max(2_000)).max(100);
 const level = z.number().min(1).max(5);
 
+/** De quem são os dados. Os de menor só saem com a autorização declarada do responsável legal. */
+const about = z.enum(["self", "adult", "minor"]);
+
 // Campos fora do esquema são descartados: autoria, papel e datas vêm do servidor.
 
 export const shareGrantBody = z.object({
@@ -24,6 +27,16 @@ export const shareGrantBody = z.object({
   ]),
   permission: z.enum(["VIEW", "CONTRIBUTE", "EDIT"]).default("VIEW"),
   description: z.string().max(1_000).optional(),
+  about: about.default("self"),
+  authorized: z.boolean().default(false),
+});
+
+export const channelBody = z.object({
+  personName: z.string().trim().min(1).max(120),
+  about,
+  authorized: z.boolean().default(false),
+  schoolName: z.string().trim().min(1).max(200),
+  schoolEmail: z.string().trim().toLowerCase().pipe(z.email()),
 });
 
 export const diaryBody = z.object({

@@ -15,6 +15,8 @@ export interface Actor {
   role: string;
   /** Situação da conta no banco. Só "adult" e "dependent" (menor autorizado pelo responsável) usam a API. */
   status: string;
+  /** O termo de autorização para dados de menores está aprovado, ou quem pede é o superadmin testando. */
+  minorsAllowed?: () => Promise<boolean>;
 }
 
 export type VerifyToken = (token: string) => Promise<Actor | null>;
@@ -72,6 +74,11 @@ export function supabaseVerifier(env: Env): VerifyToken {
       name: String(meta.preferred_name || meta.full_name || "Usuário").slice(0, 120),
       role: profile.data?.user_role ?? "visitante",
       status: String(status.data ?? "undeclared"),
+      minorsAllowed: async () => {
+        const term = await own.rpc("current_consent_term", { p_kind: "conta" });
+        if (term.error) throw term.error;
+        return term.data?.[0]?.usable === true;
+      },
     };
   };
 }

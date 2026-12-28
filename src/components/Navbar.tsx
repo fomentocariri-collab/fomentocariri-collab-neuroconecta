@@ -174,7 +174,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
           <div className="flex flex-col">
             <div className="flex items-center gap-1.5">
-              <span className="text-base sm:text-lg font-black tracking-tight bg-gradient-to-r from-teal-200 via-emerald-300 to-cyan-200 bg-clip-text text-transparent">
+              <span className="hidden min-[480px]:inline text-base sm:text-lg font-black tracking-tight bg-gradient-to-r from-teal-200 via-emerald-300 to-cyan-200 bg-clip-text text-transparent">
                 NeuroConecta
               </span>
               <span className="hidden sm:inline-flex text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/90 text-emerald-300 border border-emerald-800 font-extrabold tracking-wider">
@@ -218,19 +218,19 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/80 border border-slate-700/80 text-[11px] font-medium"
           title={
             isSynced 
-              ? `Autenticado no Supabase com ID persistente: ${user?.id || userProfile.id}` 
-              : "Sessão local em execução. Conecte sua conta para sincronização segura na nuvem."
+              ? "Seus registros são salvos na sua conta." 
+              : "Os registros ficam só neste aparelho. Entre com a sua conta para salvá-los."
           }
         >
           {isSynced ? (
             <>
               <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50 animate-pulse" />
-              <span className="text-emerald-300 font-semibold">Supabase Nuvem</span>
+              <span className="text-emerald-300 font-semibold">Conta conectada</span>
             </>
           ) : (
             <>
               <span className="w-2 h-2 rounded-full bg-amber-400" />
-              <span className="text-slate-400">Sessão Local</span>
+              <span className="text-slate-400">Só neste aparelho</span>
             </>
           )}
         </div>
@@ -242,7 +242,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           title="Apoio imediato em sobrecarga ou meltdown"
         >
           <ShieldAlert className="w-4 h-4 flex-shrink-0" />
-          <span className="font-bold">SOS Crise</span>
+          <span className="font-bold whitespace-nowrap">SOS Crise</span>
         </button>
 
         {/* Low-Stimulation Theme Mode Toggle */}

@@ -219,7 +219,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      setSuccessMessage("Conta criada com sucesso no Supabase! Sessão canônica ativa.");
+      setSuccessMessage("Conta criada.");
 
       setTimeout(() => {
         if (res.user) {
@@ -373,7 +373,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   isDark ? "text-teal-300" : "text-teal-700"
                 }`}>
                   <User className="w-3.5 h-3.5 flex-shrink-0" />
-                  <span className="truncate">{currentUser.preferredName} ({currentUser.email || "Sessão Local"})</span>
+                  <span className="truncate">{currentUser.preferredName} ({currentUser.email || "só neste aparelho"})</span>
                 </p>
               </div>
               <button

@@ -29,6 +29,8 @@ export interface RecordStore {
   get<T>(kind: RecordKind, id: string): Promise<T | null>;
   /** Mais recentes primeiro. */
   list<T>(kind: RecordKind, subjectIds: string[]): Promise<T[]>;
+  /** Concessões ativas feitas para este e-mail. */
+  grantsTo<T>(email: string): Promise<T[]>;
   /** Lança DuplicateError se a chave já existir. */
   insert(kind: RecordKind, id: string, subjectId: string, data: object): Promise<void>;
   put(kind: RecordKind, id: string, subjectId: string, data: object): Promise<void>;
@@ -82,6 +84,17 @@ export function supabaseRecords(env: Env): RecordStore {
         all.push(...(data ?? []).map((r) => r.data as T));
         if ((data?.length ?? 0) < PAGE) return all;
       }
+    },
+    async grantsTo<T>(email: string) {
+      const { data, error } = await records()
+        .select("data")
+        .eq("kind", "share_grant")
+        .eq("data->>grantedToId", subjectKey(email))
+        .eq("data->>status", "active")
+        .order("created_at", { ascending: false })
+        .limit(PAGE);
+      check("listagem", error);
+      return (data ?? []).map((r) => r.data as T);
     },
     async insert(kind, id, subjectId, data) {
       check("inclusão", (await records().insert(row(kind, id, subjectId, data))).error);

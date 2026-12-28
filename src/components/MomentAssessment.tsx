@@ -54,11 +54,11 @@ export const MomentAssessment: React.FC<MomentAssessmentProps> = ({
   isDark = true,
 }) => {
   // Dimension selections
-  const [energy, setEnergy] = useState<"alta" | "estavel" | "baixa" | "esgotada">("estavel");
-  const [sensory, setSensory] = useState<"calmo" | "moderado" | "intenso" | "critico">("moderado");
-  const [focus, setFocus] = useState<"fluido" | "disperso" | "paralisia" | "nevoa">("disperso");
-  const [social, setSocial] = useState<"sociavel" | "assincrono" | "pouca_bateria" | "isolamento">("assincrono");
-  const [physical, setPhysical] = useState<"relaxado" | "tensao_leve" | "agitacao_stimming" | "dor_exaustao">("tensao_leve");
+  const [energy, setEnergy] = useState<"alta" | "estavel" | "baixa" | "esgotada" | "">("");
+  const [sensory, setSensory] = useState<"calmo" | "moderado" | "intenso" | "critico" | "">("");
+  const [focus, setFocus] = useState<"fluido" | "disperso" | "paralisia" | "nevoa" | "">("");
+  const [social, setSocial] = useState<"sociavel" | "assincrono" | "pouca_bateria" | "isolamento" | "">("");
+  const [physical, setPhysical] = useState<"relaxado" | "tensao_leve" | "agitacao_stimming" | "dor_exaustao" | "">("");
 
   const [currentResult, setCurrentResult] = useState<FunctionalMomentResult | null>(null);
   const { items: savedRecords, save, remove } = usePersonalRecords<FunctionalMomentResult>("moment_assessment");
@@ -67,7 +67,8 @@ export const MomentAssessment: React.FC<MomentAssessmentProps> = ({
   const [planLinkedMessage, setPlanLinkedMessage] = useState<string | null>(null);
 
   // Rules Engine: Compute Functional Assessment (100% Local, Non-Diagnostic)
-  const computeFunctionalParecer = (): FunctionalMomentResult => {
+  const computeFunctionalParecer = (): FunctionalMomentResult | null => {
+    if (!energy || !sensory || !focus || !social || !physical) return null;
     let patternTitle = "Estado de Equilíbrio & Manutenção de Rotina";
     let immediateAction = "Defina 1 prioridade leve para o próximo bloco de 20 minutos e faça uma pausa sensorial ao concluir.";
     let whatToDo: string[] = [
@@ -181,6 +182,8 @@ export const MomentAssessment: React.FC<MomentAssessmentProps> = ({
     };
   };
 
+  const missing = [energy, sensory, focus, social, physical].filter((v) => !v).length;
+
   const handleGenerateAssessment = () => {
     const res = computeFunctionalParecer();
     setCurrentResult(res);
@@ -291,7 +294,7 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
         <div className="mt-4 p-3 bg-teal-950/40 border border-teal-800/60 rounded-xl flex items-start sm:items-center gap-2.5 text-xs text-teal-200">
           <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0 mt-0.5 sm:mt-0" />
           <span className="leading-relaxed">
-            <strong>Garantia de Integridade &amp; Privacidade:</strong> A autoavaliação é estritamente de uso pessoal do usuário. Ela <em>nunca</em> altera o Plano de Ensino Individualizado (PEI) escolar automaticamente e não pode ser visualizada por professores ou terceiros sem uma Concessão de Compartilhamento (ShareGrant) explícita e voluntária.
+            <strong>Garantia de Integridade &amp; Privacidade:</strong> A autoavaliação é estritamente de uso pessoal do usuário. Ela <em>nunca</em> altera o Plano de Ensino Individualizado (PEI) escolar automaticamente e não pode ser visualizada por professores ou terceiros sem que você escolha compartilhar.
           </span>
         </div>
       </div>
@@ -318,6 +321,7 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
                 key={opt.id}
                 type="button"
                 onClick={() => setEnergy(opt.id as any)}
+                aria-pressed={energy === opt.id}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
                   energy === opt.id
                     ? "bg-teal-600/20 border-teal-500 ring-2 ring-teal-500/30 text-teal-200 font-semibold"
@@ -348,6 +352,7 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
                 key={opt.id}
                 type="button"
                 onClick={() => setSensory(opt.id as any)}
+                aria-pressed={sensory === opt.id}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
                   sensory === opt.id
                     ? "bg-cyan-600/20 border-cyan-500 ring-2 ring-cyan-500/30 text-cyan-200 font-semibold"
@@ -378,6 +383,7 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
                 key={opt.id}
                 type="button"
                 onClick={() => setFocus(opt.id as any)}
+                aria-pressed={focus === opt.id}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
                   focus === opt.id
                     ? "bg-purple-600/20 border-purple-500 ring-2 ring-purple-500/30 text-purple-200 font-semibold"
@@ -408,6 +414,7 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
                 key={opt.id}
                 type="button"
                 onClick={() => setSocial(opt.id as any)}
+                aria-pressed={social === opt.id}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
                   social === opt.id
                     ? "bg-emerald-600/20 border-emerald-500 ring-2 ring-emerald-500/30 text-emerald-200 font-semibold"
@@ -438,6 +445,7 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
                 key={opt.id}
                 type="button"
                 onClick={() => setPhysical(opt.id as any)}
+                aria-pressed={physical === opt.id}
                 className={`p-3.5 rounded-xl border text-left transition-all ${
                   physical === opt.id
                     ? "bg-rose-600/20 border-rose-500 ring-2 ring-rose-500/30 text-rose-200 font-semibold"
@@ -452,11 +460,15 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
         </div>
 
         {/* Action Button */}
-        <div className="pt-4 flex items-center justify-end">
+        <div className="pt-4 flex flex-wrap items-center justify-end gap-3">
+          {missing > 0 && (
+            <p className="text-sm text-slate-300">{missing === 5 ? "Escolha uma opção em cada pergunta." : missing === 1 ? "Falta 1 resposta." : `Faltam ${missing} respostas.`}</p>
+          )}
           <button
             type="button"
             onClick={handleGenerateAssessment}
-            className="px-6 py-3 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl text-sm shadow-md transition flex items-center gap-2"
+            disabled={missing > 0}
+            className="disabled:opacity-50 px-6 py-3 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl text-sm shadow-md transition flex items-center gap-2"
           >
             <Compass className="w-4 h-4" />
             <span>Gerar Parecer Funcional do Momento</span>

@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { MessageSquare, Copy, Check, FileText, Share2, HelpCircle, Volume2, Edit3, RotateCcw, Info, Sparkles } from "lucide-react";
+import { AacBoard } from "./AacBoard";
 import { SOCIAL_SCRIPTS, LITERAL_LANGUAGE_GUIDE } from "../data/scripts";
 
 export const CommunicationHub: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<"scripts" | "gerador" | "literal">("scripts");
+  const [activeTab, setActiveTab] = useState<"cartoes" | "scripts" | "gerador" | "literal">("cartoes");
   const [selectedCategory, setSelectedCategory] = useState<string>("todos");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
@@ -112,10 +113,10 @@ Atenciosamente,`;
         <div className="space-y-1">
           <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
             <MessageSquare className="w-6 h-6 text-teal-400" />
-            Comunicação & Scripts Sociais
+            Comunicação alternativa
           </h1>
           <p className="text-sm text-slate-400">
-            Modelos de mensagens prontos para o dia a dia, gerador de acomodações e esclarecimento de expressões figuradas.
+            Cartões que falam por você, mensagens prontas, pedidos de adaptação e o sentido das expressões.
           </p>
         </div>
       </div>
@@ -123,7 +124,8 @@ Atenciosamente,`;
       {/* Navigation Sub-Tabs */}
       <div className="flex overflow-x-auto no-scrollbar gap-2 border-b border-slate-800 pb-2">
         {[
-          { id: "scripts", label: "💬 Biblioteca de Scripts" },
+          { id: "cartoes", label: "🗣️ Cartões" },
+          { id: "scripts", label: "💬 Mensagens prontas" },
           { id: "gerador", label: "✉️ Gerador de Acomodações" },
           { id: "literal", label: "📖 Guia do Sentido Literal" },
         ].map((tab) => (
@@ -140,6 +142,8 @@ Atenciosamente,`;
           </button>
         ))}
       </div>
+
+      {activeTab === "cartoes" && <AacBoard />}
 
       {/* 1. Scripts Library */}
       {activeTab === "scripts" && (

@@ -73,7 +73,7 @@ const SOUND_PRESETS: SoundPreset[] = [
     title: "Ruído Marrom Contínuo",
     category: "descompressao",
     icon: Wind,
-    color: "from-amber-600 to-orange-700",
+    color: "from-amber-700 to-orange-800",
     description: "Som contínuo de baixa frequência que algumas pessoas utilizam para mascarar ruídos ambientais ou criar sensação de constância sonora.",
     benefits: "Use em volume confortável e interrompa se causar incômodo auditivo.",
     type: "brown_noise",

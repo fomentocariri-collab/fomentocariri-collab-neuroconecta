@@ -1378,7 +1378,7 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
                 </p>
                 <p className="text-[11px] text-slate-400">
                   {editingActivityId
-                    ? "A alteração preservará o histórico com rastreabilidade canônica no banco de dados."
+                    ? "A alteração fica registrada no histórico."
                     : "Uma nova atividade auditable será gravada no seu espaço profissional."}
                 </p>
               </div>

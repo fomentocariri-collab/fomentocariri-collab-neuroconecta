@@ -6,9 +6,10 @@ import { AccessibleActivityPlanner } from "./AccessibleActivityPlanner";
 import { FunctionalLearningProfile } from "./FunctionalLearningProfile";
 import { generateLibraryPdf } from "../utils/pdfGenerator";
 import { useAccess } from "../contexts/AccessContext";
+import { StoryLibrary } from "./StoryLibrary";
 
 export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) => {
-  const [activeTab, setActiveTab] = useState<"artigos" | "adaptar" | "perfil_funcional" | "mitos">("artigos");
+  const [activeTab, setActiveTab] = useState<"historias" | "artigos" | "adaptar" | "perfil_funcional" | "mitos">("historias");
   const { can } = useAccess();
   const canPlan = can("atividade");
   const canProfile = can("aprendizagem");
@@ -150,15 +151,15 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
           <div className="flex items-center gap-2">
             <BookOpen className="w-6 h-6 text-violet-500 dark:text-violet-400" />
             <h1 className="text-xl sm:text-2xl font-bold">
-              Biblioteca & Direitos Neuroafirmativos
+              Histórias & Roteiros
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            Guia completo de conceitos, Leis (Berenice Piana, CIPTEA), acomodações escolares e estratégias práticas explicadas de forma clara e acessível.
+            Histórias que preparam para situações novas, tarefas passo a passo e a biblioteca de direitos e conceitos.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+        {activeTab === "artigos" && <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
           {/* Download Real Binary PDF */}
           <button
             onClick={handleDownloadRealPdf}
@@ -192,11 +193,24 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
               }`}
             />
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Subtab Navigation */}
       <div className="flex overflow-x-auto no-scrollbar gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+        <button
+          onClick={() => setActiveTab("historias")}
+          className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition whitespace-nowrap ${
+            activeTab === "historias"
+              ? "bg-violet-600 text-white shadow-md"
+              : isDark
+              ? "bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800"
+              : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-200"
+          }`}
+        >
+          <BookOpen className="w-4 h-4" />
+          <span>Histórias e passo a passo</span>
+        </button>
         <button
           onClick={() => setActiveTab("artigos")}
           className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition ${
@@ -208,7 +222,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
           }`}
         >
           <BookOpen className="w-4 h-4 text-violet-300" />
-          <span>Artigos & Diretrizes de Inclusão</span>
+          <span>Direitos & Conceitos</span>
         </button>
 
         {canPlan && <button
@@ -255,7 +269,9 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
       </div>
 
       {/* Princípio Pedagógico & Não Exigência de Diagnóstico (Itens 10 e 11 do Adendo) */}
-      <div className={`p-4 rounded-2xl border text-xs sm:text-sm leading-relaxed flex items-start gap-3 ${
+      {activeTab === "historias" && <StoryLibrary />}
+
+      {activeTab !== "historias" && <div className={`p-4 rounded-2xl border text-xs sm:text-sm leading-relaxed flex items-start gap-3 ${
         isDark ? "bg-violet-950/40 border-violet-800/60 text-violet-200" : "bg-violet-50 border-violet-200 text-violet-900"
       }`}>
         <Lightbulb className="w-5 h-5 text-violet-400 flex-shrink-0 mt-0.5" />
@@ -270,7 +286,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
             💡 Não é necessário um diagnóstico para oferecer diferentes formas de participação, comunicação e acesso ao conteúdo.
           </p>
         </div>
-      </div>
+      </div>}
 
       {/* ABA 2: CRIAR / ADAPTAR ATIVIDADE ACESSÍVEL (PROFESSOR) */}
       {canPlan && activeTab === "adaptar" && (
@@ -440,7 +456,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
       )}
 
       {/* Company Contact Card Banner */}
-      <div className={`p-6 border rounded-2xl flex flex-col md:flex-row items-center justify-between gap-6 shadow-xl ${
+      {activeTab === "artigos" && <div className={`p-6 border rounded-2xl flex flex-col md:flex-row items-center justify-between gap-6 shadow-xl ${
         isDark
           ? "bg-gradient-to-r from-violet-950/90 via-slate-900 to-slate-900 border-violet-800/80 text-white"
           : "bg-gradient-to-r from-violet-50 via-indigo-50 to-slate-50 border-violet-200 text-slate-900"
@@ -476,7 +492,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
             <Printer className="w-4 h-4 text-violet-400" /> Imprimir
           </button>
         </div>
-      </div>
+      </div>}
 
     </div>
   );

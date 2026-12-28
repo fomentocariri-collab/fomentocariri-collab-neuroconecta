@@ -842,7 +842,7 @@ export const StimmingGamesHub: React.FC<StimmingGamesHubProps> = ({ isDark = fal
             <div className="space-y-1">
               <p className="font-bold">Por que a matriz padrão tem 36 bolhas (6x6)?</p>
               <p className="text-[11px] leading-relaxed opacity-90">
-                A contagem até 36 deriva da escala $6 \times 6$ tátil. Em ergonomia cognitiva, $36$ elementos formam a densidade de toque ideal para telas sensíveis, permitindo subitização visual (reconhecimento rápido de quantidade sem contar um a um) e descompressão rápida de estresse sem exigir rolagem de tela. Para desafios mais complexos voltados a adultos e Superdotação/Altas Habilidades (AH/SD), acesse a aba <strong>Lógica &amp; Superdotação</strong> ou escolha o modo 1 a 100/Primos nos Toys com Números.
+                São 6 linhas com 6 bolhas: cabem na tela sem rolar e são fáceis de tocar. Para desafios mais complexos voltados a adultos e Superdotação/Altas Habilidades (AH/SD), acesse a aba <strong>Lógica &amp; Superdotação</strong> ou escolha o modo 1 a 100/Primos nos Toys com Números.
               </p>
             </div>
           </div>
@@ -1529,7 +1529,7 @@ export const StimmingGamesHub: React.FC<StimmingGamesHubProps> = ({ isDark = fal
                           : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
                       }`}
                     >
-                      <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-teal-500 via-purple-500 to-rose-500 flex items-center justify-center text-white font-extrabold text-sm mb-1 shadow">
+                      <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-teal-700 via-purple-700 to-rose-700 flex items-center justify-center text-white font-extrabold text-sm mb-1 shadow">
                         {pieceNum + 1}
                       </div>
                       <span className="text-[10px] text-slate-400">Bloco #{pieceNum + 1}</span>

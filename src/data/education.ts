@@ -20,7 +20,7 @@ export const EDUCATION_ARTICLES: EducationArticle[] = [
     shortDefinition: "Documento oficial gratuito que garante prioridade de atendimento e acesso a serviços públicos e privados.",
     fullExplanation: "A CIPTEA (Lei Romeo Mion) foi criada para garantir a atenção integral e a identificação do autista em todo o território nacional. Evita constrangimentos na comprovação do direito a filas preferenciais, transporte e espaços públicos.",
     practicalTips: [
-      "Solicite a CIPTEA no órgão de assistência social do seu município ou estado portando laudo médico com CID.",
+      "Solicite a CIPTEA no órgão de assistência social do seu município ou estado portando laudo médico com CID (o código do diagnóstico).",
       "Mantenha a versão digital no celular e uma cópia física com cordão de fita de girassol.",
       "Utilize para acesso a assentos reservados e prioridade em aeroportos, bancos e supermercados."
     ]

@@ -6,6 +6,7 @@ import {
   DiaryEntriesService,
   FunctionalPlanService,
   PeiService,
+  SchoolChannelsService,
   SchoolFamilyCommService,
   SensoryRecordsService,
   ShareGrantsService,
@@ -28,6 +29,16 @@ const ROUTES: [method: string, path: RegExp, handler: Handler][] = [
     const grant = await ShareGrantsService.revoke(ctx, id);
     if (!grant) throw new HttpError(404, "Concessão não encontrada.");
     return json({ grant, message: "Concessão revogada com sucesso." });
+  }],
+
+  ["GET", /^\/api\/shared-with-me$/, async (ctx) => json({ grants: await ShareGrantsService.received(ctx) })],
+
+  ["GET", /^\/api\/school-channels$/, async (ctx) => json({ channels: await SchoolChannelsService.list(ctx) })],
+  ["POST", /^\/api\/school-channels$/, async (ctx, req) =>
+    json({ channel: await SchoolChannelsService.create(ctx, parse(schema.channelBody, await readJson(req))) }, 201)],
+  ["PATCH", /^\/api\/school-channels\/([^/]+)\/read$/, async (ctx, _req, id) => {
+    await SchoolChannelsService.markRead(ctx, id);
+    return json({ success: true });
   }],
 
   ["GET", /^\/api\/diary\/entries$/, async (ctx, req) =>
