@@ -27,9 +27,11 @@ import { RoleNotice } from "./components/RoleNotice";
 import { LandingCoverScreen } from "./components/LandingCoverScreen";
 import { ShareManagerModal } from "./components/ShareManagerModal";
 import { FunctionalPlanModal } from "./components/FunctionalPlanModal";
+import { DependentsModal } from "./components/DependentsModal";
 import { Lock } from "lucide-react";
 import { UserProfile } from "./types";
 import { useAccess } from "./contexts/AccessContext";
+import { useAccount } from "./contexts/AccountContext";
 import { useCurrentUser } from "./contexts/AuthContext";
 
 export default function App() {
@@ -42,6 +44,7 @@ export default function App() {
     signOut,
   } = useCurrentUser();
 
+  const { isDependent } = useAccount();
   const { role, can, home } = useAccess();
   // A conversa ocupa a tela toda, sem rodapé nem rolagem da página.
   const isChatOpen = activeTab === "chat" && can("chat");
@@ -70,6 +73,7 @@ export default function App() {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isShareManagerOpen, setIsShareManagerOpen] = useState(false);
   const [isFunctionalPlanOpen, setIsFunctionalPlanOpen] = useState(false);
+  const [isDependentsOpen, setIsDependentsOpen] = useState(false);
   const [chatInitialPrompt, setChatInitialPrompt] = useState<{ prompt: string; role?: any } | null>(null);
 
   const handleNavigateToChat = (prompt?: string, role?: any) => {
@@ -142,6 +146,7 @@ export default function App() {
           toggleLowStimMode={toggleLowStimMode}
           onOpenShareManager={() => setIsShareManagerOpen(true)}
           onOpenFunctionalPlan={() => setIsFunctionalPlanOpen(true)}
+          onOpenDependents={() => setIsDependentsOpen(true)}
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={() => {
             const next = !isSidebarCollapsed;
@@ -223,7 +228,7 @@ export default function App() {
                   <MoodTracker
                     isDark={userProfile.lowStimulationMode}
                     userProfile={userProfile}
-                    onOpenShareModal={() => setIsShareManagerOpen(true)}
+                    onOpenShareModal={isDependent ? undefined : () => setIsShareManagerOpen(true)}
                   />
                 )}
                 {activeTab === "momento" && (
@@ -346,6 +351,8 @@ export default function App() {
         onClose={() => setIsShareManagerOpen(false)}
         userProfile={userProfile}
       />
+
+      {isDependentsOpen && <DependentsModal onClose={() => setIsDependentsOpen(false)} />}
 
       {/* Functional Support Plan Modal */}
       <FunctionalPlanModal

@@ -29,7 +29,7 @@ const STALE = "Este registro já foi assinado ou mudou em outro aparelho. Recarr
 function explain(error: { code?: string; message?: string }): Error {
   const message = error.message ?? "";
   if (/failed to fetch|networkerror|load failed/i.test(message)) return new Error("Sem conexão com o servidor.");
-  if (error.code === "42501" || /row-level security/i.test(message)) return new Error("Sua conta não tem permissão para gravar neste prontuário.");
+  if (error.code === "42501" || /row-level security/i.test(message)) return new Error("Gravação recusada: sua conta não tem permissão neste prontuário ou o responsável retirou a autorização.");
   if (error.code === "23505") return new Error("Este registro já tinha sido salvo. Recarregue a página para vê-lo.");
   if (error.code === "PGRST202" || error.code === "PGRST204" || error.code === "PGRST205") {
     return new Error("O banco ainda não recebeu a atualização da musicoterapia.");
