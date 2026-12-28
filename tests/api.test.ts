@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { beforeEach, mock, test } from "node:test";
+import type { Actor } from "../worker/auth";
+import type { Env } from "../worker/env";
+import { handleRequest, type Dependencies } from "../worker/index";
+import { DuplicateError, subjectKey, type AuditEvent, type RecordStore } from "../worker/records";
+
+const actor = (id: string, declaredRole = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, declaredRole });
+const people: Record<string, Actor> = {
+  ana: actor("ana"),
+  escola: actor("escola", "cuidador_educador"),
+  intruso: actor("intruso", "cuidador_educador"),
+};
+
+let rows: { kind: string; id: string; subjectId: string; data: any }[] = [];
+let auditLog: AuditEvent[] = [];
+let auditDown = false;
+beforeEach(() => {
+  rows = [];
+  auditLog = [];
+  auditDown = false;
+});
+
+/** Mesmo contrato do banco: ver worker/records.ts e a migração registros_servidor.sql. */
+const memory: RecordStore = {
+  async get(kind, id) {
+    return structuredClone(rows.find((r) => r.kind === kind && r.id === id)?.data ?? null);
+  },
+  async list(kind, subjectIds) {
+    const keys = subjectIds.map(subjectKey);
+    return structuredClone(rows.filter((r) => r.kind === kind && keys.includes(r.subjectId)).map((r) => r.data)).reverse();
+  },
+  async insert(kind, id, subjectId, data) {
+    if (rows.some((r) => r.kind === kind && r.id === id)) throw new DuplicateError();
+    rows.push({ kind, id, subjectId: subjectKey(subjectId), data: structuredClone(data) });
+  },
+  async put(kind, id, subjectId, data) {
+    rows = rows.filter((r) => !(r.kind === kind && r.id === id));
+    rows.push({ kind, id, subjectId: subjectKey(subjectId), data: structuredClone(data) });
+  },
+  async remove(kind, id) {
+    rows = rows.filter((r) => !(r.kind === kind && r.id === id));
+  },
+  async audit(event) {
+    if (auditDown) throw new Error("auditoria fora do ar");
+    auditLog.push(event);
+  },
+};
+
+const deps: Dependencies = {
+  records: () => memory,
+  verifier: () => async (t) => {
+    if (t === "fora-do-ar") throw new Error("rede");
+    return people[t] ?? null;
+  },
+};
+
+const send = (url: string, init?: RequestInit, env: Env = {}) =>
+  handleRequest(new Request(`https://app.test${url}`, init), env, deps);
+
+async function call(
+  who: string | null,
+  method: string,
+  url: string,
+  body?: unknown,
+  extra: Record<string, string> = {},
+  env: Env = {}
+) {
+  const init = {
+    method,
+    headers: { "Content-Type": "application/json", ...(who ? { Authorization: `Bearer ${who}` } : {}), ...extra },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  };
+  const res = await send(url, init, env);
+  return { status: res.status, body: (await res.json()) as any };
+}
+
+const diary = "/api/diary/entries?subjectId=ana@x.com";
+const grantTo = (email: string, resourceType: string) => ({
+  grantedToName: email,
+  grantedToId: email,
+  context: "escola_educador",
+  resourceType,
+});
+
+test("sem token, com token inválido ou com x-actor-* forjado não entra", async () => {
+  const forged = { "x-actor-id": "ana@x.com", "x-actor-role": "superadmin" };
+  assert.equal((await call(null, "GET", diary, undefined, forged)).status, 401);
+  assert.equal((await call("lixo", "GET", diary, undefined, forged)).status, 401);
+  assert.equal((await call("intruso", "GET", diary, undefined, forged)).status, 403);
+});
+
+test("falha ao verificar a sessão responde 503, sem liberar", async () => {
+  assert.equal((await call("fora-do-ar", "GET", diary)).status, 503);
+});
+
+test("diário: cada tipo só abre para a concessão correspondente, feita para aquela conta", async () => {
+  for (const entryType of ["personal", "caregiver_observation", "school_note"]) {
+    const r = await call("ana", "POST", "/api/diary/entries", {
+      subjectId: "ana@x.com",
+      entryType,
+      date: "28/12",
+      notes: entryType,
+      authorId: "outro",
+      authorRole: "superadmin",
+    });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.entry.authorId, "ana");
+    assert.equal(r.body.entry.authorRole, "pcd");
+  }
+  assert.equal((await call("ana", "GET", diary)).body.entries.length, 3);
+  assert.equal((await call("escola", "GET", diary)).status, 403);
+
+  const g = await call("ana", "POST", "/api/share-grants", grantTo("Escola@x.com", "rotina_escolar"));
+  assert.equal(g.status, 201);
+  const seen = await call("escola", "GET", diary);
+  assert.deepEqual(seen.body.entries.map((e: any) => e.entryType), ["school_note"]);
+  assert.equal(seen.body.deniedPersonalEntriesCount, 0);
+  assert.equal((await call("intruso", "GET", diary)).status, 403);
+
+  // VIEW não permite escrever, e ninguém escreve no diário pessoal alheio.
+  const note = { subjectId: "ana@x.com", date: "28/12", notes: "x" };
+  assert.equal((await call("escola", "POST", "/api/diary/entries", { ...note, entryType: "school_note" })).status, 403);
+  assert.equal((await call("escola", "POST", "/api/diary/entries", { ...note, entryType: "personal" })).status, 403);
+
+  assert.equal((await call("intruso", "PATCH", `/api/share-grants/${g.body.grant.id}/revoke`)).status, 404);
+  assert.equal((await call("ana", "PATCH", `/api/share-grants/${g.body.grant.id}/revoke`)).status, 200);
+  assert.equal((await call("escola", "GET", diary)).status, 403);
+});
+
+test("concessão antiga sem destinatário não abre nada", async () => {
+  const legacy = { id: "velha", subjectId: "ana@x.com", resourceType: "diario_pessoal", status: "active", permission: "VIEW" };
+  await memory.insert("share_grant", "velha", "ana@x.com", legacy);
+  assert.equal((await call("escola", "GET", diary)).status, 403);
+});
+
+test("ninguém concede acesso aos dados de outra pessoa nem lê ou altera os demais recursos dela", async () => {
+  const forged = { ...grantTo("intruso@x.com", "diario_pessoal"), subjectId: "ana@x.com", grantedBy: "ana@x.com" };
+  const r = await call("intruso", "POST", "/api/share-grants", forged);
+  assert.equal(r.body.grant.subjectId, "intruso@x.com");
+  assert.equal((await call("intruso", "GET", diary)).status, 403);
+
+  const plan = (await call("ana", "GET", "/api/functional-plan/ana@x.com")).body.plan;
+  await call("ana", "POST", "/api/diary/entries", { date: "28/12", notes: "x" });
+  const id = (await call("ana", "GET", diary)).body.entries[0].id;
+  const denied: [string, string, unknown?][] = [
+    ["GET", "/api/share-grants?subjectId=ana@x.com"],
+    ["GET", "/api/sensory/records?subjectId=ana@x.com"],
+    ["GET", "/api/functional-plan/ana@x.com"],
+    ["PUT", "/api/functional-plan/ana@x.com", plan],
+    ["GET", "/api/pei/versions/ana@x.com"],
+    ["GET", "/api/school-family-comm/ana@x.com"],
+  ];
+  for (const [method, url, body] of denied) {
+    assert.equal((await call("intruso", method, url, body)).status, 403, `${method} ${url}`);
+  }
+  assert.equal((await call("intruso", "DELETE", `/api/diary/entries/${id}`)).status, 404);
+  assert.equal((await call("ana", "PUT", "/api/functional-plan/ana@x.com", plan)).status, 200);
+});
+
+test("entrada inválida é recusada", async () => {
+  assert.equal((await call("ana", "POST", "/api/share-grants", { grantedToName: "x" })).status, 400);
+  assert.equal((await send("/api/diary/entries", { method: "POST", headers: { Authorization: "Bearer ana" }, body: "{" })).status, 400);
+  assert.equal((await call("ana", "POST", "/api/diary/entries", { date: "x", notes: "a".repeat(600_000) })).status, 413);
+  assert.equal((await call("ana", "GET", "/api/functional-plan/%E0%A4%A")).status, 400);
+  assert.equal((await call("ana", "GET", "/api/nao-existe")).status, 404);
+  assert.equal(rows.length, 0);
+});
+
+test("sem auditoria, nada é lido nem gravado", async () => {
+  auditDown = true;
+  assert.equal((await call("ana", "GET", diary)).status, 500);
+  assert.equal((await call("ana", "POST", "/api/diary/entries", { date: "28/12" })).status, 500);
+  assert.equal(rows.length, 0);
+});
+
+test("auditoria registra a conta verificada", async () => {
+  await call("ana", "POST", "/api/share-grants", grantTo("escola@x.com", "rotina_escolar"));
+  await call("escola", "GET", diary);
+  assert.ok(auditLog.some((l) => l.actor_id === "escola" && l.action === "READ_DIARY_ENTRIES" && l.subject_id === "ana@x.com"));
+});
+
+test("id repetido não sobrescreve o registro de outra pessoa", async () => {
+  await call("ana", "POST", "/api/diary/entries", { id: "e1", date: "28/12", notes: "da ana" });
+  const other = await call("intruso", "POST", "/api/diary/entries", { id: "e1", date: "28/12", notes: "outro" });
+  assert.equal(other.status, 201);
+  assert.notEqual(other.body.entry.id, "e1");
+  assert.equal((await call("ana", "GET", diary)).body.entries[0].notes, "da ana");
+});
+
+test("chat exige login, respeita o limite e não envia nome nem diagnóstico ao Gemini", async () => {
+  const body = {
+    messages: Array.from({ length: 50 }, (_, i) => ({ role: "user", content: `mensagem ${i}` })),
+    userContext: { preferredName: "Fulana", diagnosisStatus: "laudo_formal" },
+  };
+  assert.equal((await call(null, "POST", "/api/chat", body)).status, 401);
+
+  const env: Env = { GEMINI_API_KEY: "chave" };
+  const sent: string[] = [];
+  const fake = mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    sent.push(`${url} ${init.body}`);
+    if (sent.length === 1) return new Response("{}", { status: 503 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: "pensando", thought: true }, { text: "Olá!" }] } }] });
+  });
+  const ok = await call("ana", "POST", "/api/chat", body, {}, env);
+  fake.mock.restore();
+  assert.deepEqual(ok.body, { reply: "Olá!" });
+  assert.equal(sent.length, 2);
+  assert.doesNotMatch(sent.join(), /Fulana|laudo_formal|chave|mensagem 29\b/);
+  assert.match(sent[1], /mensagem 30\b/);
+
+  const limited: Env = { CHAT_LIMITER: { limit: async () => ({ success: false }) } };
+  assert.equal((await call("ana", "POST", "/api/chat", body, {}, limited)).status, 429);
+  assert.match((await call("ana", "POST", "/api/chat", body)).body.reply, /NeuroConecta/);
+});
+
+test("sem Supabase configurado, a API responde 503 e o diagnóstico avisa", async () => {
+  const init = { headers: { Authorization: "Bearer x" } };
+  assert.equal((await handleRequest(new Request("https://app.test/api/diary/entries", init), {})).status, 503);
+  assert.equal((await call(null, "GET", "/api/auth/check-google-provider")).body.enabled, false);
+});
+
+test("página de callback só envia o código para a própria origem", async () => {
+  const res = await send("/auth/callback?code=abc");
+  const html = await res.text();
+  assert.match(html, /postMessage\(\{[^}]+\}, location\.origin\)/);
+  assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+});

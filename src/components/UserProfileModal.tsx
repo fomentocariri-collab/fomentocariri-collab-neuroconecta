@@ -9,6 +9,9 @@ interface UserProfileModalProps {
   onSaveProfile: (profile: UserProfile) => void;
 }
 
+/** Um arquivo de backup não pode trocar o servidor nem a conta aberta. */
+const NOT_IMPORTABLE = new Set(["neuroconecta_supabase_custom_config", "neuroconecta_active_user_id"]);
+
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   isOpen,
   onClose,
@@ -69,7 +72,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         try {
           const importedData = JSON.parse(event.target?.result as string);
           Object.keys(importedData).forEach((key) => {
-            if (key.startsWith("neuroconecta_")) {
+            if (key.startsWith("neuroconecta_") && !NOT_IMPORTABLE.has(key)) {
               localStorage.setItem(key, importedData[key]);
             }
           });
@@ -210,7 +213,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               <option value="cuidador_familiar">🏡 Família / Cuidador(a) (Acompanhamento e registro colaborativo)</option>
               <option value="cuidador_educador">🎓 Educador(a) / Escola / AEE (Acomodações DUA e Minuta PEI)</option>
               <option value="profissional_apoio">🤝 Profissional de Apoio (Terapia, Psicopedagogia ou Apoio Funcional)</option>
-              <option value="superadmin">⚡ Administrador(a) do Sistema (Gestão técnica)</option>
+              {userProfile.isSuperAdmin && <option value="superadmin">⚡ Administrador(a) do Sistema (Gestão técnica)</option>}
             </select>
 
             {role === "profissional_apoio" && (

@@ -2,6 +2,9 @@ import { supabase } from "../lib/supabase";
 import { auditService } from "./auditService";
 import { SavedTestResult, RoutineTask, MoodLogEntry } from "../types";
 
+/** Conta que primeiro sincronizou os registros guardados neste aparelho. */
+const DEVICE_OWNER_KEY = "neuroconecta_device_owner";
+
 export interface SyncStatus {
   lastSyncTime: string | null;
   migratedLegacyRecordsCount: number;
@@ -25,7 +28,16 @@ export const dataSyncService = {
       return 0;
     }
 
+    // Registros deixados por outra conta neste aparelho não podem entrar nesta.
+    const owner = localStorage.getItem(DEVICE_OWNER_KEY);
+    if (owner && owner !== authUserId) {
+      console.warn("Migração ignorada: os registros locais pertencem a outra conta.");
+      return 0;
+    }
+    localStorage.setItem(DEVICE_OWNER_KEY, authUserId);
+
     let migratedTotal = 0;
+    let failed = false;
 
     try {
       // 1. Migrate Test History
@@ -55,10 +67,11 @@ export const dataSyncService = {
             const { error } = await supabase.from("test_history").upsert(rows, { onConflict: "id" });
             if (!error) {
               migratedTotal += rows.length;
-            }
+            } else failed = true;
           }
         }
       } catch (e) {
+        failed = true;
         console.warn("Aviso migração test_history:", e);
       }
 
@@ -87,10 +100,11 @@ export const dataSyncService = {
             const { error } = await supabase.from("routine_tasks").upsert(rows, { onConflict: "id" });
             if (!error) {
               migratedTotal += rows.length;
-            }
+            } else failed = true;
           }
         }
       } catch (e) {
+        failed = true;
         console.warn("Aviso migração routine_tasks:", e);
       }
 
@@ -117,10 +131,11 @@ export const dataSyncService = {
             const { error } = await supabase.from("mood_logs").upsert(rows, { onConflict: "id" });
             if (!error) {
               migratedTotal += rows.length;
-            }
+            } else failed = true;
           }
         }
       } catch (e) {
+        failed = true;
         console.warn("Aviso migração mood_logs:", e);
       }
 
@@ -144,10 +159,11 @@ export const dataSyncService = {
             const { error } = await supabase.from("caregiver_logs").upsert(rows, { onConflict: "id" });
             if (!error) {
               migratedTotal += rows.length;
-            }
+            } else failed = true;
           }
         }
       } catch (e) {
+        failed = true;
         console.warn("Aviso migração caregiver_logs:", e);
       }
 
@@ -174,10 +190,11 @@ export const dataSyncService = {
             const { error } = await supabase.from("agenda_events").upsert(rows, { onConflict: "id" });
             if (!error) {
               migratedTotal += rows.length;
-            }
+            } else failed = true;
           }
         }
       } catch (e) {
+        failed = true;
         console.warn("Aviso migração agenda_events:", e);
       }
 
@@ -201,27 +218,30 @@ export const dataSyncService = {
                   updated_at: new Date().toISOString(),
                 };
                 const { error: pErr } = await supabase.from("assisted_people").upsert(personPayload, { onConflict: "id" });
-                if (!pErr) {
+                if (pErr) failed = true;
+                else {
                   migratedTotal += 1;
                   // Ensure link to this user
-                  await supabase.from("professional_assisted_links").upsert({
+                  const { error: linkErr } = await supabase.from("professional_assisted_links").upsert({
                     professional_user_id: authUserId,
                     assisted_user_id: personPayload.id,
                     relationship_type: p.role || "paciente",
                     status: "active",
                     created_at: new Date().toISOString(),
                   }, { onConflict: "professional_user_id,assisted_user_id" });
+                  if (linkErr) failed = true;
                 }
               }
             }
           }
         }
       } catch (e) {
+        failed = true;
         console.warn("Aviso migração assisted_people:", e);
       }
 
-      // Mark migration completed
-      localStorage.setItem(migrationKey, "completed");
+      // Com falha, tenta de novo no próximo login: os registros ainda só existem aqui.
+      if (!failed) localStorage.setItem(migrationKey, "completed");
 
       // Log in immutable audit trail
       await auditService.log({

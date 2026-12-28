@@ -1,10 +1,12 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { User, Session } from "@supabase/supabase-js";
+import type { User, Session } from "@supabase/supabase-js";
 import { supabase, getSupabaseProjectRef, getSupabaseConfig } from "../lib/supabase";
 import { UserProfile, UserRole } from "../types";
 import { auditService } from "../services/auditService";
 import { dataSyncService } from "../services/dataSyncService";
-import { musicotherapyService } from "../services/musicotherapyService";
+import { readAuthCallback } from "../utils/authCallback";
+import { clearAuthTokens, purgeDeviceData } from "../utils/deviceData";
+import { LogoutDialog, type LogoutChoice } from "../components/LogoutDialog";
 
 export interface AuthContextType {
   user: User | null;
@@ -14,11 +16,13 @@ export interface AuthContextType {
   isAuthenticated: boolean;
   isSuperAdmin: boolean;
   isOfflineMode: boolean;
-  signIn: (email: string, pass: string) => Promise<{ error?: string; user?: User; isOfflineFallback?: boolean }>;
-  signUp: (email: string, pass: string, initialProfile: Partial<UserProfile>) => Promise<{ error?: string; user?: User; isOfflineFallback?: boolean }>;
+  signIn: (email: string, pass: string) => Promise<{ error?: string; user?: User; offline?: boolean }>;
+  signUp: (email: string, pass: string, initialProfile: Partial<UserProfile>) => Promise<{ error?: string; user?: User; offline?: boolean }>;
   signInWithGoogle: () => Promise<{ error?: string; details?: string; providerDisabled?: boolean; popupBlocked?: boolean; authUrl?: string }>;
-  signInLocal: (email: string, name?: string, role?: UserRole) => Promise<{ user: User }>;
-  signOut: () => Promise<void>;
+  /** Abre uma conta local, sem senha. Só por escolha explícita da pessoa. */
+  signInLocal: (email: string, initialProfile?: Partial<UserProfile>) => Promise<{ user: User }>;
+  /** Pergunta o que fazer com os dados do aparelho. Devolve false se a pessoa cancelar. */
+  signOut: () => Promise<boolean>;
   updateProfile: (profile: Partial<UserProfile>) => Promise<{ error?: string }>;
   refreshSession: () => Promise<void>;
 }
@@ -39,31 +43,47 @@ export function isNetworkOrDnsError(err: any): boolean {
   );
 }
 
-function getOrCreateDeterministicId(email: string): string {
-  try {
-    const key = email.trim().toLowerCase();
-    const storageKey = "neuroconecta_account_uuid_map";
-    const raw = localStorage.getItem(storageKey);
-    const map = raw ? JSON.parse(raw) : {};
-    if (map[key]) return map[key];
+const LOCAL_ACCOUNTS_KEY = "neuroconecta_account_uuid_map";
+const NO_CONNECTION =
+  "Sem conexão com o servidor de contas, então não foi possível conferir sua senha. Tente de novo ou use o modo local deste aparelho.";
 
-    let uuid = "";
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-      uuid = crypto.randomUUID();
-    } else {
-      uuid = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === "x" ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-      });
-    }
-    map[key] = uuid;
-    localStorage.setItem(storageKey, JSON.stringify(map));
-    return uuid;
+function readLocalAccounts(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL_ACCOUNTS_KEY) || "{}");
   } catch {
-    return "00000000-0000-4000-8000-000000000001";
+    return {};
   }
 }
+
+function getOrCreateLocalId(email: string): string {
+  const accounts = readLocalAccounts();
+  if (!accounts[email]) {
+    accounts[email] = crypto.randomUUID();
+    localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(accounts));
+  }
+  return accounts[email];
+}
+
+/** Papel que a pessoa pode escolher para si. Superadmin só existe no banco. */
+export function selfAssignableRole(role: unknown): UserRole {
+  return typeof role === "string" && role && role !== "superadmin" ? (role as UserRole) : "pcd";
+}
+
+const withoutAdmin = (profile: UserProfile): UserProfile => ({
+  ...profile,
+  userRole: selfAssignableRole(profile.userRole),
+  isSuperAdmin: false,
+});
+
+/** Conta que existe só neste aparelho, sem senha e sem acesso ao servidor. */
+const localUser = (profile: UserProfile): User => ({
+  id: profile.id!,
+  app_metadata: { provider: "local_offline" },
+  user_metadata: { preferred_name: profile.preferredName, user_role: profile.userRole },
+  aud: "local",
+  created_at: profile.createdAt || new Date().toISOString(),
+  email: profile.email,
+});
 
 const defaultGuestProfile: UserProfile = {
   id: undefined,
@@ -90,37 +110,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile>(defaultGuestProfile);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
-
-  // Helper to check if an account has superadmin role
-  const checkIsSuperAdmin = (email?: string, role?: string, profileFlag?: boolean): boolean => {
-    return !!profileFlag || role === "superadmin";
-  };
-
-  const createDefaultLocalProfile = (userId: string, cleanEmail: string, isSuper: boolean): UserProfile => {
-    return {
-      id: userId,
-      email: cleanEmail,
-      preferredName: cleanEmail.split("@")[0] || "Usuário",
-      pronouns: "não informado",
-      userRole: isSuper ? "superadmin" : "pcd",
-      diagnosisStatus: "laudo_formal",
-      supportLevel: "nao_especificado",
-      currentFocus: "geral",
-      emergencyContacts: [],
-      lowStimulationMode: false,
-      caregiverMode: false,
-      notificationsEnabled: true,
-      onboardingCompleted: true,
-      isGuest: false,
-      isSuperAdmin: isSuper,
-      createdAt: new Date().toISOString(),
-    };
-  };
+  const [answerLogout, setAnswerLogout] = useState<((choice: LogoutChoice) => void) | null>(null);
 
   // Loads profile from public.profiles table or creates it if absent
   const fetchOrCreateProfile = useCallback(async (authUser: User): Promise<UserProfile> => {
-    const isSuper = checkIsSuperAdmin(authUser.email, authUser.user_metadata?.user_role);
-
     try {
       const { data, error } = await supabase
         .from("profiles")
@@ -128,14 +121,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .eq("id", authUser.id)
         .maybeSingle();
 
-      if (!error && data) {
+      // Sem isto, uma falha de leitura seguiria para o upsert abaixo e trocaria o perfil real pelo padrão.
+      if (error) throw error;
+
+      if (data) {
         const loadedProfile: UserProfile = {
           id: authUser.id,
           email: authUser.email,
           preferredName: data.preferred_name || authUser.user_metadata?.preferred_name || authUser.email?.split("@")[0] || "Usuário",
           pronouns: data.pronouns || "não informado",
           birthDate: data.birth_date,
-          userRole: isSuper ? "superadmin" : (data.user_role || "pcd"),
+          userRole: data.user_role || "pcd",
           professionalRoleType: data.professional_role_type,
           professionalRegisterNumber: data.professional_register_number,
           diagnosisStatus: data.diagnosis_status || "nao_informado",
@@ -148,7 +144,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           onboardingCompleted: true,
           createdAt: data.created_at || authUser.created_at,
           isGuest: false,
-          isSuperAdmin: isSuper || !!data.is_super_admin,
+          isSuperAdmin: !!data.is_super_admin,
           hiddenModules: data.hidden_modules || [],
         };
 
@@ -160,7 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // If not found in remote database, create it idempotently
       const initialName = authUser.user_metadata?.preferred_name || authUser.user_metadata?.full_name || authUser.email?.split("@")[0] || "Usuário";
-      const initialRole = isSuper ? "superadmin" : (authUser.user_metadata?.user_role || "pcd");
+      const initialRole = selfAssignableRole(authUser.user_metadata?.user_role);
 
       const newProfilePayload = {
         id: authUser.id,
@@ -168,7 +164,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         preferred_name: initialName,
         pronouns: "não informado",
         user_role: initialRole,
-        is_super_admin: isSuper,
         diagnosis_status: authUser.user_metadata?.diagnosis_status || "nao_informado",
         support_level: authUser.user_metadata?.support_level || "nao_especificado",
         current_focus: "geral",
@@ -202,7 +197,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lowStimulationMode: false,
         onboardingCompleted: true,
         isGuest: false,
-        isSuperAdmin: isSuper,
+        isSuperAdmin: false,
       };
 
       localStorage.setItem(`neuroconecta_profile_${authUser.id}`, JSON.stringify(created));
@@ -214,7 +209,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const cached = localStorage.getItem(`neuroconecta_profile_${authUser.id}`);
       if (cached) {
         try {
-          return JSON.parse(cached);
+          return withoutAdmin(JSON.parse(cached));
         } catch {}
       }
 
@@ -230,8 +225,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lowStimulationMode: false,
         onboardingCompleted: true,
         isGuest: false,
-        isSuperAdmin: isSuper,
-        userRole: isSuper ? "superadmin" : "pcd",
+        isSuperAdmin: false,
+        userRole: "pcd",
       };
     }
   }, []);
@@ -244,7 +239,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUserProfile(profile);
 
       // Perform cross-device sync & legacy migration in non-blocking background
-      dataSyncService.migrateLegacyLocalData(session.user.id).catch(console.warn);
+      dataSyncService
+        .migrateLegacyLocalData(session.user.id)
+        .catch(console.warn);
       dataSyncService.pullRemoteUserData(session.user.id).catch(console.warn);
     } else {
       setUser(null);
@@ -304,40 +301,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.warn("Aviso na recuperação de sessão remota Supabase (ativando modo local resiliente):", err);
       }
 
-      // 2. Check local saved session fallback
+      // 2. Reabre só contas criadas neste aparelho. Uma conta do servidor sem sessão válida exige novo login.
       try {
         const activeUserId = localStorage.getItem("neuroconecta_active_user_id");
-        if (activeUserId) {
-          const cachedProfile = localStorage.getItem(`neuroconecta_profile_${activeUserId}`);
-          if (cachedProfile) {
-            const parsed: UserProfile = JSON.parse(cachedProfile);
-            const isSuper = checkIsSuperAdmin(parsed.email, parsed.userRole);
-            const cleanEmail = parsed.email || `${parsed.preferredName.toLowerCase().replace(/\s+/g, "")}@local.dev`;
-
-            const localUser: User = {
-              id: activeUserId,
-              app_metadata: { provider: "local_offline" },
-              user_metadata: {
-                preferred_name: parsed.preferredName,
-                user_role: isSuper ? "superadmin" : parsed.userRole,
-              },
-              aud: "authenticated",
-              created_at: parsed.createdAt || new Date().toISOString(),
-              email: cleanEmail,
-            } as any;
-
-            if (mounted) {
-              setUser(localUser);
-              setUserProfile({
-                ...parsed,
-                isSuperAdmin: isSuper,
-                userRole: isSuper ? "superadmin" : parsed.userRole,
-              });
-              setIsOfflineMode(true);
-              setIsLoading(false);
-              return;
-            }
-          }
+        const cached = activeUserId && localStorage.getItem(`neuroconecta_profile_${activeUserId}`);
+        if (cached && Object.values(readLocalAccounts()).includes(activeUserId) && mounted) {
+          const profile = withoutAdmin({ ...JSON.parse(cached), id: activeUserId });
+          setUser(localUser(profile));
+          setUserProfile(profile);
+          setIsOfflineMode(true);
+          setIsLoading(false);
+          return;
         }
       } catch (e) {
         console.warn("Erro ao restaurar sessão local:", e);
@@ -354,60 +328,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Listener para mensagens da janela Popup de autenticação OAuth (postMessage)
     const handleAuthMessage = async (event: MessageEvent) => {
-      if (event.data?.type !== "SUPABASE_AUTH_CALLBACK") return;
-
-      const { search, hash, error: callbackError } = event.data;
-      if (callbackError) {
-        console.warn("Aviso retornado pelo callback OAuth:", callbackError);
+      const callback = readAuthCallback(event, window.location.origin);
+      if (!callback) return;
+      if ("error" in callback) {
+        console.warn("Aviso retornado pelo callback OAuth:", callback.error);
         setIsLoading(false);
         return;
       }
 
-      // 1. Tratamento de código PKCE (?code=...)
-      if (search) {
-        const params = new URLSearchParams(search);
-        const code = params.get("code");
-        if (code) {
-          setIsLoading(true);
-          try {
-            const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-            if (!error && data?.session && mounted) {
-              setIsOfflineMode(false);
-              await handleSession(data.session);
-            } else {
-              console.error("Erro na troca de código PKCE via popup:", error);
-              setIsLoading(false);
-            }
-          } catch (err) {
-            console.error("Falha no exchangeCodeForSession:", err);
-            setIsLoading(false);
-          }
-          return;
+      setIsLoading(true);
+      try {
+        const { data, error } = await supabase.auth.exchangeCodeForSession(callback.code);
+        if (error) throw error;
+        if (data.session && mounted) {
+          setIsOfflineMode(false);
+          await handleSession(data.session);
         }
-      }
-
-      // 2. Tratamento de hash com tokens (#access_token=...)
-      if (hash && hash.includes("access_token=")) {
-        const hashParams = new URLSearchParams(hash.replace(/^#/, ""));
-        const accessToken = hashParams.get("access_token");
-        const refreshToken = hashParams.get("refresh_token") || "";
-        if (accessToken) {
-          setIsLoading(true);
-          try {
-            const { data, error } = await supabase.auth.setSession({
-              access_token: accessToken,
-              refresh_token: refreshToken,
-            });
-            if (!error && data?.session && mounted) {
-              setIsOfflineMode(false);
-              await handleSession(data.session);
-            } else {
-              setIsLoading(false);
-            }
-          } catch {
-            setIsLoading(false);
-          }
-        }
+      } catch (err) {
+        console.error("Falha na troca do código de login:", err);
+        setIsLoading(false);
       }
     };
 
@@ -427,127 +366,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [handleSession]);
 
-  // Offline sign in handler
-  const executeOfflineSignIn = async (cleanEmail: string, isSuper: boolean) => {
-    const userId = getOrCreateDeterministicId(cleanEmail);
-    const cachedProfileRaw = localStorage.getItem(`neuroconecta_profile_${userId}`);
-    let profile: UserProfile;
+  const signInLocal = async (email: string, initialProfile: Partial<UserProfile> = {}) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const userId = getOrCreateLocalId(cleanEmail);
 
-    if (cachedProfileRaw) {
-      try {
-        profile = JSON.parse(cachedProfileRaw);
-        profile.isSuperAdmin = isSuper || profile.isSuperAdmin;
-        if (isSuper) profile.userRole = "superadmin";
-      } catch {
-        profile = createDefaultLocalProfile(userId, cleanEmail, isSuper);
-      }
-    } else {
-      profile = createDefaultLocalProfile(userId, cleanEmail, isSuper);
+    let saved: Partial<UserProfile> | null = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(`neuroconecta_profile_${userId}`) || "null");
+    } catch {
+      console.warn("Perfil local ilegível; criando um novo.");
     }
 
-    const localUser: User = {
-      id: userId,
-      app_metadata: { provider: "local_offline" },
-      user_metadata: {
-        preferred_name: profile.preferredName,
-        user_role: profile.userRole,
-      },
-      aud: "authenticated",
-      created_at: profile.createdAt || new Date().toISOString(),
-      email: cleanEmail,
-    } as any;
-
-    setUser(localUser);
-    setUserProfile(profile);
-    setIsOfflineMode(true);
-    setIsLoading(false);
-
-    localStorage.setItem(`neuroconecta_profile_${userId}`, JSON.stringify(profile));
-    localStorage.setItem("neuroconecta_active_user_id", userId);
-    localStorage.setItem("neuroconecta_user_profile", JSON.stringify(profile));
-
-    await auditService.log({
-      actorUserId: userId,
-      action: "LOGIN_SUCCESS",
-      entityType: "auth.users",
-      entityId: userId,
-      source: "AuthContext.signIn (Contingência Local Offline)",
-    });
-
-    return { user: localUser, isOfflineFallback: true };
-  };
-
-  // Offline sign up handler
-  const executeOfflineSignUp = async (
-    cleanEmail: string,
-    isSuper: boolean,
-    initialProfile: Partial<UserProfile>
-  ) => {
-    const userId = getOrCreateDeterministicId(cleanEmail);
-    const preferredName = initialProfile.preferredName?.trim() || cleanEmail.split("@")[0] || "Usuário";
-    const userRole = isSuper ? "superadmin" : (initialProfile.userRole || "pcd");
-
-    const profile: UserProfile = {
-      id: userId,
-      email: cleanEmail,
-      preferredName,
-      pronouns: initialProfile.pronouns || "não informado",
-      birthDate: initialProfile.birthDate,
-      userRole,
-      professionalRoleType: isSuper ? "medico" : initialProfile.professionalRoleType,
-      professionalRegisterNumber: initialProfile.professionalRegisterNumber,
-      diagnosisStatus: initialProfile.diagnosisStatus || "nao_informado",
-      supportLevel: initialProfile.supportLevel || "nao_especificado",
-      currentFocus: "geral",
-      emergencyContacts: [],
-      lowStimulationMode: false,
-      caregiverMode: false,
-      notificationsEnabled: true,
-      onboardingCompleted: true,
+    const profile = withoutAdmin({
+      ...defaultGuestProfile,
+      preferredName: cleanEmail.split("@")[0] || "Usuário",
       createdAt: new Date().toISOString(),
-      isGuest: false,
-      isSuperAdmin: isSuper,
-      hiddenModules: [],
-    };
-
-    const localUser: User = {
+      ...(saved ?? initialProfile),
       id: userId,
-      app_metadata: { provider: "local_offline" },
-      user_metadata: {
-        preferred_name: preferredName,
-        user_role: userRole,
-      },
-      aud: "authenticated",
-      created_at: new Date().toISOString(),
       email: cleanEmail,
-    } as any;
-
-    setUser(localUser);
-    setUserProfile(profile);
-    setIsOfflineMode(true);
-    setIsLoading(false);
+      isGuest: false,
+    });
 
     localStorage.setItem(`neuroconecta_profile_${userId}`, JSON.stringify(profile));
     localStorage.setItem("neuroconecta_active_user_id", userId);
     localStorage.setItem("neuroconecta_user_profile", JSON.stringify(profile));
 
-    await auditService.log({
-      actorUserId: userId,
-      action: "PROFILE_CREATED",
-      entityType: "profiles",
-      entityId: userId,
-      afterData: profile,
-      source: "AuthContext.signUp (Contingência Local Offline)",
-    });
-
-    return { user: localUser, isOfflineFallback: true };
+    const opened = localUser(profile);
+    setUser(opened);
+    setUserProfile(profile);
+    setIsOfflineMode(true);
+    setIsLoading(false);
+    return { user: opened };
   };
 
   // Actions
   const signIn = async (email: string, pass: string) => {
     setIsLoading(true);
     const cleanEmail = email.trim().toLowerCase();
-    const isSuper = checkIsSuperAdmin(cleanEmail);
 
     try {
       const signInPromise = supabase.auth.signInWithPassword({
@@ -565,7 +420,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (error) {
         if (isNetworkOrDnsError(error)) {
-          return await executeOfflineSignIn(cleanEmail, isSuper);
+          setIsLoading(false);
+          return { error: NO_CONNECTION, offline: true };
         }
         setIsLoading(false);
         return { error: error.message };
@@ -583,10 +439,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { user: data.user };
       }
 
-      return await executeOfflineSignIn(cleanEmail, isSuper);
+      setIsLoading(false);
+      return { error: "Não foi possível entrar. Tente novamente." };
     } catch (err: any) {
       if (isNetworkOrDnsError(err)) {
-        return await executeOfflineSignIn(cleanEmail, isSuper);
+        setIsLoading(false);
+        return { error: NO_CONNECTION, offline: true };
       }
       setIsLoading(false);
       return { error: err.message || "Erro ao conectar." };
@@ -596,7 +454,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signUp = async (email: string, pass: string, initialProfile: Partial<UserProfile>) => {
     setIsLoading(true);
     const cleanEmail = email.trim().toLowerCase();
-    const isSuper = checkIsSuperAdmin(cleanEmail, initialProfile.userRole);
 
     try {
       const signUpPromise = supabase.auth.signUp({
@@ -605,7 +462,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         options: {
           data: {
             preferred_name: initialProfile.preferredName,
-            user_role: isSuper ? "superadmin" : (initialProfile.userRole || "pcd"),
+            user_role: selfAssignableRole(initialProfile.userRole),
             diagnosis_status: initialProfile.diagnosisStatus || "nao_informado",
             support_level: initialProfile.supportLevel || "nao_especificado",
           },
@@ -621,7 +478,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (error) {
         if (isNetworkOrDnsError(error)) {
-          return await executeOfflineSignUp(cleanEmail, isSuper, initialProfile);
+          setIsLoading(false);
+          return { error: NO_CONNECTION, offline: true };
         }
         setIsLoading(false);
         return { error: error.message };
@@ -639,10 +497,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { user: data.user };
       }
 
-      return await executeOfflineSignUp(cleanEmail, isSuper, initialProfile);
+      setIsLoading(false);
+      return { error: "Não foi possível criar a conta. Tente novamente." };
     } catch (err: any) {
       if (isNetworkOrDnsError(err)) {
-        return await executeOfflineSignUp(cleanEmail, isSuper, initialProfile);
+        setIsLoading(false);
+        return { error: NO_CONNECTION, offline: true };
       }
       setIsLoading(false);
       return { error: err.message || "Erro ao cadastrar usuário." };
@@ -663,8 +523,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // 1. Diagnóstico do status do endpoint e do provedor Google no Supabase
       try {
-        const checkRes = await fetch(`/api/auth/check-google-provider?url=${encodeURIComponent(config.url)}`);
-        if (checkRes.ok) {
+        // O servidor só consulta o projeto configurado nele; com projeto trocado no navegador, o teste não se aplica.
+        const checkRes = config.isCustom ? null : await fetch("/api/auth/check-google-provider");
+        if (checkRes?.ok) {
           const checkData = await checkRes.json();
           if (checkData.isDnsError) {
             setIsLoading(false);
@@ -759,46 +620,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const signInLocal = async (email: string, name?: string, role?: UserRole) => {
-    setIsLoading(true);
-    const cleanEmail = email.trim().toLowerCase();
-    const isSuper = checkIsSuperAdmin(cleanEmail, role);
-    return await executeOfflineSignUp(cleanEmail, isSuper, {
-      preferredName: name || cleanEmail.split("@")[0],
-      userRole: isSuper ? "superadmin" : (role || "pcd"),
-    });
-  };
+  const signOut = async (): Promise<boolean> => {
+    const choice = await new Promise<LogoutChoice>((resolve) => setAnswerLogout(() => resolve));
+    setAnswerLogout(null);
+    if (choice === "cancel") return false;
 
-  const signOut = async () => {
-    const currentId = user?.id;
-    if (currentId) {
+    if (user && !isOfflineMode) {
       await auditService.log({
-        actorUserId: currentId,
+        actorUserId: user.id,
         action: "LOGOUT",
         entityType: "auth.users",
-        entityId: currentId,
+        entityId: user.id,
         source: "AuthContext.signOut",
       });
-      // Expulgo rigoroso de rascunhos clínicos locais e cache volátil ao deslogar
-      musicotherapyService.clearUserSessionData(currentId);
+      const { error } = await supabase.auth.signOut().catch((e) => ({ error: e }));
+      if (error) console.warn("O servidor não confirmou a saída; o token é removido deste aparelho mesmo assim:", error);
     }
 
-    try {
-      await supabase.auth.signOut();
-    } catch (e) {
-      console.warn("Aviso ao deslogar:", e);
-    }
-
-    setUser(null);
-    setUserProfile(defaultGuestProfile);
-    setIsOfflineMode(false);
+    clearAuthTokens(localStorage);
     localStorage.removeItem("neuroconecta_active_user_id");
+    if (choice === "erase") purgeDeviceData([localStorage, sessionStorage]);
+    // Recarregar descarta também o que as telas mantinham em memória.
+    window.location.replace("/");
+    return true;
   };
 
   const updateProfile = async (partial: Partial<UserProfile>) => {
     if (!user) {
       // Offline guest update
-      setUserProfile((prev) => ({ ...prev, ...partial }));
+      setUserProfile((prev) => withoutAdmin({ ...prev, ...partial }));
       return {};
     }
 
@@ -808,11 +658,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...partial,
       id: user.id,
       email: user.email,
+      // Quem já é superadmin no banco continua; ninguém passa a ser por aqui.
+      userRole: userProfile.isSuperAdmin ? userProfile.userRole : selfAssignableRole(partial.userRole ?? userProfile.userRole),
+      isSuperAdmin: userProfile.isSuperAdmin,
     };
 
     setUserProfile(updated);
     localStorage.setItem(`neuroconecta_profile_${user.id}`, JSON.stringify(updated));
     localStorage.setItem("neuroconecta_user_profile", JSON.stringify(updated));
+    if (isOfflineMode) return {};
 
     try {
       const remotePayload = {
@@ -838,22 +692,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .from("profiles")
         .upsert(remotePayload, { onConflict: "id" });
 
-      if (!error) {
-        await auditService.log({
-          actorUserId: user.id,
-          action: "PROFILE_UPDATED",
-          entityType: "profiles",
-          entityId: user.id,
-          beforeData: before,
-          afterData: remotePayload,
-          source: "AuthContext.updateProfile",
-        });
-      }
+      if (error) throw error;
+      await auditService.log({
+        actorUserId: user.id,
+        action: "PROFILE_UPDATED",
+        entityType: "profiles",
+        entityId: user.id,
+        beforeData: before,
+        afterData: remotePayload,
+        source: "AuthContext.updateProfile",
+      });
 
       return {};
     } catch (err: any) {
       console.warn("Aviso ao sincronizar perfil remoto (mantido íntegro no navegador):", err);
-      return {};
+      return { error: "Perfil salvo só neste aparelho: o servidor não confirmou a alteração." };
     }
   };
 
@@ -872,7 +725,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     canonicalUserId: user?.id || null,
     isLoading,
     isAuthenticated: !!user,
-    isSuperAdmin: userProfile.isSuperAdmin || checkIsSuperAdmin(user?.email, userProfile.userRole),
+    isSuperAdmin: !isOfflineMode && !!userProfile.isSuperAdmin,
     isOfflineMode,
     signIn,
     signUp,
@@ -883,7 +736,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshSession,
   };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+      {answerLogout && <LogoutDialog isLocalAccount={isOfflineMode} onChoose={answerLogout} />}
+    </AuthContext.Provider>
+  );
 };
 
 export const useCurrentUser = (): AuthContextType => {

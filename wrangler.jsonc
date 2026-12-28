@@ -1,0 +1,34 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "neuroconecta",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/auth/callback", "/auth/callback/"]
+  },
+  // Valores públicos. São usados pelo Worker e também pelo site (scripts/build-cloudflare.mjs).
+  // Os secretos (SUPABASE_SERVICE_ROLE_KEY e GEMINI_API_KEY) ficam só no painel, nunca aqui.
+  "vars": {
+    "APP_ENV": "production",
+    "SUPABASE_URL": "https://noxrjjhjtlqfrkzjugqm.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_zecsmgVpCjhLI_tix-4dRg_3kNZG_WS"
+  },
+  "ratelimits": [
+    { "name": "CHAT_LIMITER", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } },
+    { "name": "DIAGNOSTIC_LIMITER", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } }
+  ],
+  "observability": { "enabled": true },
+  "preview_urls": true,
+  // Branches que não são a principal. Use aqui um projeto Supabase só de testes, nunca o de produção.
+  // Enquanto estiver vazio, o preview abre sem login e a API responde 503.
+  "previews": {
+    "vars": { "APP_ENV": "preview", "SUPABASE_URL": "", "SUPABASE_ANON_KEY": "" },
+    "ratelimits": [
+      { "name": "CHAT_LIMITER", "namespace_id": "4103", "simple": { "limit": 20, "period": 60 } },
+      { "name": "DIAGNOSTIC_LIMITER", "namespace_id": "4104", "simple": { "limit": 20, "period": 60 } }
+    ]
+  }
+}

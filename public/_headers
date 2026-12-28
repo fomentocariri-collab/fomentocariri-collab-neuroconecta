@@ -1,0 +1,12 @@
+# Cabeçalhos de segurança do site. A API e a página /auth/callback definem os seus no Worker.
+#  - connect: API do site e Supabase (login e banco)
+#  - img: arquivos do site, ilustrações do Unsplash, foto da conta Google e imagens geradas na tela
+#  - style 'unsafe-inline': estilos em atributo usados pelo React, por gráficos e pelas janelas de impressão
+# Sem Cross-Origin-Opener-Policy: o login Google abre em popup e precisa de window.opener.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://images.unsplash.com https://*.googleusercontent.com; media-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'

@@ -40,7 +40,6 @@ export default function App() {
     isSuperAdmin, 
     updateProfile, 
     signOut,
-    signInLocal,
   } = useCurrentUser();
 
   // Sidebar responsive & collapse state
@@ -130,7 +129,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    await signOut();
+    if (!(await signOut())) return;
     setIsExploringAsGuest(false);
     setActiveTab("chat");
   };

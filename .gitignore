@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+# Registros de saúde e educação gravados pelo servidor
+data/
+.wrangler/
+.dev.vars*

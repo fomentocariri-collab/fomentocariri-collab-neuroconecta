@@ -1,3 +1,4 @@
+import { authHeaders } from "../services/lote1Client";
 import React, { useState, useRef, useEffect } from "react";
 import { 
   Send, Bot, User, Sparkles, Copy, Check, 
@@ -422,15 +423,10 @@ Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await authHeaders(),
         body: JSON.stringify({
           messages: newMessages.map((m) => ({ role: m.role, content: m.content })),
           interactionRole,
-          userContext: {
-            preferredName: userProfile.preferredName,
-            diagnosisStatus: userProfile.diagnosisStatus,
-            currentFocus: userProfile.currentFocus,
-          },
         }),
       });
 
