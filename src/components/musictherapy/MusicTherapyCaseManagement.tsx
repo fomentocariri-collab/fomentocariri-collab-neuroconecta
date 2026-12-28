@@ -22,6 +22,7 @@ import {
   MusicotherapistQualification 
 } from "../../types/musicotherapy";
 import { musicotherapyService } from "../../services/musicotherapyService";
+import { notifyDeviceOnly } from "../../utils/saveNotice";
 import { auditService } from "../../services/auditService";
 
 interface MusicTherapyCaseManagementProps {
@@ -147,7 +148,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
     try {
       await musicotherapyService.saveCase(newCase);
     } catch {
-      // Salva localmente se offline
+      notifyDeviceOnly("Prontuário de musicoterapia");
     }
 
     const nextList = [newCase, ...cases];

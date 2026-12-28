@@ -30,6 +30,7 @@ import {
   FolderLock,
   Piano
 } from "lucide-react";
+import { notifyDeviceOnly } from "../utils/saveNotice";
 import { TwoMinutePause } from "./sound/TwoMinutePause";
 import { ExploreSounds } from "./sound/ExploreSounds";
 import { SoundEnvironment } from "./sound/SoundEnvironment";
@@ -46,6 +47,7 @@ import { MusicTherapyIndicatorsView } from "./musictherapy/MusicTherapyIndicator
 import { MusicTherapyReportGenerator } from "./musictherapy/MusicTherapyReportGenerator";
 import { MusicTherapyDocumentsView } from "./musictherapy/MusicTherapyDocumentsView";
 import { MusicotherapyCase } from "../types/musicotherapy";
+import { useAccess } from "../contexts/AccessContext";
 import { auditService } from "../services/auditService";
 
 interface MusicotherapyHubProps {
@@ -139,7 +141,8 @@ const SOUND_PRESETS: SoundPreset[] = [
 ];
 
 export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = false }) => {
-  const [mainSection, setMainSection] = useState<
+  const clinical = useAccess().can("musicoterapia_clinica");
+  const [section, setMainSection] = useState<
     | "historico"
     | "nova_sessao"
     | "laboratorio_sons"
@@ -150,6 +153,8 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
     | "relatorios"
     | "documentos"
   >("historico");
+  /** Sem perfil clínico, o módulo é só a biblioteca de sons. */
+  const mainSection = clinical ? section : "laboratorio_sons";
 
   const [currentCase, setCurrentCase] = useState<MusicotherapyCase>(() => {
     try {
@@ -204,6 +209,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
   }, [sessions]);
 
   const handleSaveSession = (newSession: MusicTherapySession) => {
+    notifyDeviceOnly("Sessão de musicoterapia"); // as sessões ainda não são gravadas no banco
     setSessions((prev) => {
       const existingIdx = prev.findIndex((s) => s.id === newSession.id);
       if (existingIdx >= 0) {
@@ -496,6 +502,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6 animate-fadeIn">
       
       {/* Primary Clinical Section Switcher */}
+      {clinical && (
       <div className={`p-3 rounded-3xl border space-y-3 shadow-sm ${
         isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"
       }`}>
@@ -645,6 +652,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
           </div>
         </div>
       </div>
+      )}
 
       {/* VIEW 0: Painel de Gestão de Casos Clínicos & Prontuários */}
       {mainSection === "painel_caso" && (

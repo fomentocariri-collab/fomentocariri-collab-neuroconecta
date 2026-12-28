@@ -65,7 +65,11 @@ export const SensoryHub: React.FC<{ isDark?: boolean; userProfile?: UserProfile 
       createdAt: now.toISOString(),
     };
 
-    await Lote1Api.createSensoryRecord(newRecord, profile);
+    try {
+      await Lote1Api.createSensoryRecord(newRecord, profile);
+    } catch {
+      return; // o aviso já está na tela e o texto digitado continua no formulário
+    }
     setCheckinNotes("");
     setSelectedSensoryTags([]);
     setUsedGrounding(false);

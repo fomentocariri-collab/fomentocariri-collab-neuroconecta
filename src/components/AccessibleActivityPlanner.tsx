@@ -40,7 +40,9 @@ import {
   PSYCHOPEDAGOGY_PROCESSES,
   SupportLevelType
 } from "../types";
+import { notifyNotSaved, notifyStaleRead } from "../utils/saveNotice";
 import { smartPlannerService } from "../services/smartPlannerService";
+import { useAccess } from "../contexts/AccessContext";
 import { useAuth } from "../contexts/AuthContext";
 import { PlannerHeader } from "./planner/PlannerHeader";
 import { UserSelectModal } from "./planner/UserSelectModal";
@@ -55,6 +57,7 @@ interface AccessibleActivityPlannerProps {
 
 export const AccessibleActivityPlanner: React.FC<AccessibleActivityPlannerProps> = ({ isDark = true }) => {
   const { user, canonicalUserId, userProfile } = useAuth();
+  const canPsychology = useAccess().can("psicologia");
   const professionalId = canonicalUserId || user?.id || "00000000-0000-4000-8000-000000000001";
   const professionalName = userProfile?.preferredName || (user?.email ? user.email.split("@")[0] : "Equipe NeuroConecta");
 
@@ -162,6 +165,7 @@ export const AccessibleActivityPlanner: React.FC<AccessibleActivityPlannerProps>
       }
     } catch (e) {
       console.error("[AccessibleActivityPlanner] Erro ao carregar dados:", e);
+      if (selectedUser) notifyStaleRead("Planejador");
     }
   };
 
@@ -493,6 +497,7 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
             <span>Ciclo Psicopedagógico</span>
           </button>
 
+          {canPsychology && (
           <button
             type="button"
             onClick={() => setActiveTab("psicologia")}
@@ -505,6 +510,7 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
             <HeartHandshake className="w-3.5 h-3.5 text-indigo-400" />
             <span>Aliança Terapêutica (TCC)</span>
           </button>
+          )}
 
           <button
             type="button"
@@ -1093,7 +1099,12 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
           plan={currentPsychopedagogyPlan}
           selectedUser={selectedUser}
           onSavePlan={async (updatedPlan) => {
-            await smartPlannerService.savePsychopedagogyPlan(updatedPlan, professionalId);
+            try {
+              await smartPlannerService.savePsychopedagogyPlan(updatedPlan, professionalId);
+            } catch (e) {
+              notifyNotSaved("Plano psicopedagógico");
+              throw e;
+            }
             setCurrentPsychopedagogyPlan(updatedPlan);
           }}
           onPlanActivityForGoal={handlePlanActivityForGoal}
@@ -1104,7 +1115,7 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
       {/* ========================================================================= */}
       {/* ABA 4: ALIANÇA TERAPÊUTICA (TCC)                                         */}
       {/* ========================================================================= */}
-      {activeTab === "psicologia" && currentPsychologyProcess && (
+      {canPsychology && activeTab === "psicologia" && currentPsychologyProcess && (
         <PsychologyAllianceView
           process={currentPsychologyProcess}
           selectedUser={selectedUser}

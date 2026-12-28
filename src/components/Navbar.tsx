@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { UserProfile } from "../types";
 import { useCurrentUser } from "../contexts/AuthContext";
+import { useAccess } from "../contexts/AccessContext";
+import { ROLE_INFO } from "../lib/access";
 import { useFocusTimer } from "../hooks/useFocusTimer";
 
 export type NavTab = 
@@ -45,7 +47,8 @@ export type NavTab =
   | "scripts"
   | "momento"
   | "atividade"
-  | "aprendizagem";
+  | "aprendizagem"
+  | "acessos";
 
 interface NavbarProps {
   activeTab: NavTab;
@@ -55,8 +58,6 @@ interface NavbarProps {
   onOpenProfile: () => void;
   onOpenAuth: () => void;
   toggleLowStimMode: () => void;
-  hiddenModules?: string[];
-  onOpenModuleAdmin?: () => void;
   onOpenShareManager?: () => void;
   onOpenFunctionalPlan?: () => void;
   isSidebarCollapsed: boolean;
@@ -69,7 +70,7 @@ const TAB_TITLES: Record<NavTab, { title: string; category: string }> = {
   rotina: { title: "Rotina Visual", category: "Meu Dia a Dia" },
   humor: { title: "Diário & Humor", category: "Meu Dia a Dia" },
   momento: { title: "Avaliação do Momento", category: "Meu Dia a Dia" },
-  musicoterapia: { title: "Musicoterapia Clínica", category: "Clínico & Especialistas" },
+  musicoterapia: { title: "Som & Autorregulação", category: "Meu Dia a Dia" },
   sensorial: { title: "Regulação Sensorial", category: "Meu Dia a Dia" },
   jogos: { title: "Jogos & Relaxamento", category: "Meu Dia a Dia" },
   agenda: { title: "Agenda & Medicamentos", category: "Meu Dia a Dia" },
@@ -82,6 +83,7 @@ const TAB_TITLES: Record<NavTab, { title: string; category: string }> = {
   relatorio: { title: "Relatórios Funcionais", category: "Avaliações & Métricas" },
   supabase: { title: "Supabase DB & Auditoria", category: "Administração & Dados" },
   scripts: { title: "Central de Scripts", category: "Administração & Dados" },
+  acessos: { title: "Usuários & Acessos", category: "Administração & Dados" },
   caps: { title: "Saúde CAPS (Congelado)", category: "Geral" },
   rh: { title: "RH & NR-1 (Congelado)", category: "Geral" },
 };
@@ -94,8 +96,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenProfile,
   onOpenAuth,
   toggleLowStimMode,
-  hiddenModules = [],
-  onOpenModuleAdmin,
   onOpenShareManager,
   onOpenFunctionalPlan,
   isSidebarCollapsed,
@@ -105,7 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const { user, isAuthenticated, isSuperAdmin, isOfflineMode, signOut } = useCurrentUser();
+  const { user, isAuthenticated, isOfflineMode, signOut } = useCurrentUser();
   const isSynced = isAuthenticated && !isOfflineMode;
   const { timerState, formatTime } = useFocusTimer();
 
@@ -122,38 +122,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const currentTabInfo = TAB_TITLES[activeTab] || { title: "NeuroConecta", category: "Módulo" };
 
-  const getRoleBadge = () => {
-    if (isSuperAdmin) {
-      return {
-        label: "Superadmin TI",
-        classes: "bg-cyan-950 text-cyan-300 border-cyan-700",
-      };
-    }
-    if (userProfile.userRole === "profissional_apoio") {
-      return {
-        label: "Profissional de Apoio",
-        classes: "bg-indigo-950 text-indigo-300 border-indigo-700",
-      };
-    }
-    if (userProfile.userRole === "cuidador_educador" || userProfile.professionalRoleType === "educador") {
-      return {
-        label: "Educador(a) / AEE",
-        classes: "bg-amber-950 text-amber-300 border-amber-700",
-      };
-    }
-    if (userProfile.userRole === "cuidador_familiar") {
-      return {
-        label: "Familiar / Cuidador",
-        classes: "bg-emerald-950 text-emerald-300 border-emerald-700",
-      };
-    }
-    return {
-      label: "PCD Neurodivergente",
-      classes: "bg-purple-950 text-purple-300 border-purple-700",
-    };
-  };
-
-  const roleBadge = getRoleBadge();
+  const { role, can, home } = useAccess();
+  const roleBadge = { label: ROLE_INFO[role].label, classes: ROLE_INFO[role].badge };
 
   return (
     <header className="sticky top-0 z-50 h-16 bg-slate-900/98 border-b border-slate-800 backdrop-blur-md transition-all text-slate-100 flex items-center px-3 sm:px-5 justify-between">
@@ -187,8 +157,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Brand & Institutional Logo */}
         <div 
           className="flex items-center gap-2.5 cursor-pointer select-none group"
-          onClick={() => setActiveTab("chat")}
-          title="Voltar ao Copiloto IA"
+          onClick={() => setActiveTab(home as NavTab)}
+          title="Voltar ao início"
         >
           <div className="p-1 bg-white rounded-xl border border-teal-200 shadow-sm shrink-0 group-hover:scale-105 transition">
             <img 
@@ -365,24 +335,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
               )}
 
-              {/* Action 4: SuperAdmin Module Visibility */}
-              {isSuperAdmin && onOpenModuleAdmin && (
+              {/* Action 4: Usuários e acessos */}
+              {can("acessos") && (
                 <button
                   onClick={() => {
                     setIsUserMenuOpen(false);
-                    onOpenModuleAdmin();
+                    setActiveTab("acessos");
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl text-cyan-300 hover:text-white hover:bg-cyan-950/70 border border-cyan-900/60 transition"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-cyan-300 hover:text-white hover:bg-cyan-950/70 border border-cyan-900/60 transition"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <Settings className="w-4 h-4 text-cyan-400" />
-                    <span>Gerenciar Visibilidade de Módulos</span>
-                  </div>
-                  {hiddenModules.length > 0 && (
-                    <span className="px-1.5 py-0.2 text-[10px] bg-rose-950 text-rose-300 border border-rose-800 rounded-full font-black">
-                      {hiddenModules.length}
-                    </span>
-                  )}
+                  <Settings className="w-4 h-4 text-cyan-400" />
+                  <span>Usuários & Acessos</span>
                 </button>
               )}
 
@@ -393,7 +356,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   onClick={async () => {
                     setIsUserMenuOpen(false);
-                    if (await signOut()) setActiveTab("chat");
+                    await signOut();
                   }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold rounded-xl text-rose-300 hover:text-rose-100 hover:bg-rose-950/60 transition"
                 >

@@ -21,6 +21,7 @@ import {
   GoalDomainKey
 } from "../../types/musicotherapy";
 import { musicotherapyService } from "../../services/musicotherapyService";
+import { notifyDeviceOnly } from "../../utils/saveNotice";
 
 interface MusicTherapyPlanManagementProps {
   currentCase: MusicotherapyCase;
@@ -185,7 +186,9 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
     try {
       localStorage.setItem(`neuroconecta_mt_goals_${currentCase.id}`, JSON.stringify(next));
       await musicotherapyService.saveGoal(newGoal, currentCase.professional_id);
-    } catch {}
+    } catch {
+      notifyDeviceOnly("Meta terapêutica");
+    }
 
     setShowNewGoalModal(false);
     setGoalDescription("");
@@ -209,7 +212,9 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
       if (targetGoal) {
         await musicotherapyService.saveGoal(targetGoal, currentCase.professional_id);
       }
-    } catch {}
+    } catch {
+      notifyDeviceOnly("Meta terapêutica");
+    }
   };
 
   return (

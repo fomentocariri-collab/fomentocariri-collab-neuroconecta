@@ -5,6 +5,7 @@ import { UserProfile, UserRole } from "../types";
 import { auditService } from "../services/auditService";
 import { dataSyncService } from "../services/dataSyncService";
 import { readAuthCallback } from "../utils/authCallback";
+import { FREE_ROLES, normalizeRole } from "../lib/access";
 import { clearAuthTokens, purgeDeviceData } from "../utils/deviceData";
 import { LogoutDialog, type LogoutChoice } from "../components/LogoutDialog";
 
@@ -64,14 +65,16 @@ function getOrCreateLocalId(email: string): string {
   return accounts[email];
 }
 
-/** Papel que a pessoa pode escolher para si. Superadmin só existe no banco. */
-export function selfAssignableRole(role: unknown): UserRole {
-  return typeof role === "string" && role && role !== "superadmin" ? (role as UserRole) : "pcd";
-}
+/** Sem a confirmação do servidor valem só os perfis livres; os outros dependem de aprovação. */
+const unverifiedRole = (role: unknown): UserRole => {
+  const known = normalizeRole(role);
+  return FREE_ROLES.includes(known) ? known : "visitante";
+};
 
 const withoutAdmin = (profile: UserProfile): UserProfile => ({
   ...profile,
-  userRole: selfAssignableRole(profile.userRole),
+  userRole: unverifiedRole(profile.userRole),
+  requestedRole: undefined,
   isSuperAdmin: false,
 });
 
@@ -100,7 +103,7 @@ const defaultGuestProfile: UserProfile = {
   onboardingCompleted: true,
   isGuest: true,
   isSuperAdmin: false,
-  userRole: "pcd",
+  userRole: "visitante",
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -131,7 +134,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           preferredName: data.preferred_name || authUser.user_metadata?.preferred_name || authUser.email?.split("@")[0] || "Usuário",
           pronouns: data.pronouns || "não informado",
           birthDate: data.birth_date,
-          userRole: data.user_role || "pcd",
+          userRole: data.user_role || "visitante",
+          requestedRole: data.requested_role || undefined,
           professionalRoleType: data.professional_role_type,
           professionalRegisterNumber: data.professional_register_number,
           diagnosisStatus: data.diagnosis_status || "nao_informado",
@@ -156,14 +160,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // If not found in remote database, create it idempotently
       const initialName = authUser.user_metadata?.preferred_name || authUser.user_metadata?.full_name || authUser.email?.split("@")[0] || "Usuário";
-      const initialRole = selfAssignableRole(authUser.user_metadata?.user_role);
+      const requestedInitialRole = normalizeRole(authUser.user_metadata?.user_role);
+      const initialRole = unverifiedRole(requestedInitialRole);
 
       const newProfilePayload = {
         id: authUser.id,
         display_name: authUser.email,
         preferred_name: initialName,
         pronouns: "não informado",
-        user_role: initialRole,
+        user_role: requestedInitialRole,
         diagnosis_status: authUser.user_metadata?.diagnosis_status || "nao_informado",
         support_level: authUser.user_metadata?.support_level || "nao_especificado",
         current_focus: "geral",
@@ -226,7 +231,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         onboardingCompleted: true,
         isGuest: false,
         isSuperAdmin: false,
-        userRole: "pcd",
+        userRole: "visitante",
       };
     }
   }, []);
@@ -234,9 +239,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sync and hydrate user data on login/session restore
   const handleSession = useCallback(async (session: Session | null) => {
     if (session?.user) {
-      setUser(session.user);
       const profile = await fetchOrCreateProfile(session.user);
       setUserProfile(profile);
+      setUser(session.user);
 
       // Perform cross-device sync & legacy migration in non-blocking background
       dataSyncService
@@ -462,7 +467,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         options: {
           data: {
             preferred_name: initialProfile.preferredName,
-            user_role: selfAssignableRole(initialProfile.userRole),
+            user_role: normalizeRole(initialProfile.userRole),
+            professional_role_type: initialProfile.professionalRoleType,
+            // Só o registro de quem pede perfil profissional: no perfil pessoal o campo guarda a CIPTEA.
+            professional_register_number: initialProfile.professionalRoleType ? initialProfile.professionalRegisterNumber : undefined,
             diagnosis_status: initialProfile.diagnosisStatus || "nao_informado",
             support_level: initialProfile.supportLevel || "nao_especificado",
           },
@@ -658,8 +666,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...partial,
       id: user.id,
       email: user.email,
-      // Quem já é superadmin no banco continua; ninguém passa a ser por aqui.
-      userRole: userProfile.isSuperAdmin ? userProfile.userRole : selfAssignableRole(partial.userRole ?? userProfile.userRole),
+      // Perfil novo só vale depois que o servidor responder: ele pode virar um pedido de aprovação.
+      userRole: isOfflineMode ? unverifiedRole(partial.userRole ?? userProfile.userRole) : userProfile.userRole,
+      requestedRole: userProfile.requestedRole,
       isSuperAdmin: userProfile.isSuperAdmin,
     };
 
@@ -674,7 +683,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         preferred_name: updated.preferredName,
         pronouns: updated.pronouns,
         birth_date: updated.birthDate,
-        user_role: updated.userRole,
+        user_role: partial.userRole ?? userProfile.userRole,
         professional_role_type: updated.professionalRoleType,
         professional_register_number: updated.professionalRegisterNumber,
         diagnosis_status: updated.diagnosisStatus,
@@ -688,11 +697,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updated_at: new Date().toISOString(),
       };
 
-      const { error } = await supabase
+      const { data: saved, error } = await supabase
         .from("profiles")
-        .upsert(remotePayload, { onConflict: "id" });
+        .upsert(remotePayload, { onConflict: "id" })
+        .select("user_role, requested_role")
+        .single();
 
       if (error) throw error;
+      const confirmed = { ...updated, userRole: saved.user_role, requestedRole: saved.requested_role || undefined };
+      setUserProfile((prev) => ({ ...prev, userRole: confirmed.userRole, requestedRole: confirmed.requestedRole }));
+      localStorage.setItem(`neuroconecta_profile_${user.id}`, JSON.stringify(confirmed));
       await auditService.log({
         actorUserId: user.id,
         action: "PROFILE_UPDATED",

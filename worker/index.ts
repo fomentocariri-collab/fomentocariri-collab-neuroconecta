@@ -48,7 +48,8 @@ async function route(request: Request, env: Env, deps: Dependencies): Promise<Re
   const at = (method: string, path: string) => request.method === method && pathname === path;
 
   if (at("GET", "/auth/callback") || at("GET", "/auth/callback/")) return authCallbackPage();
-  if (at("GET", "/api/health")) return json({ ok: true, service: "neuroconecta-api", environment: env.APP_ENV });
+  // databaseKey só diz se o segredo do banco foi cadastrado, para achar esse erro sem precisar de login.
+  if (at("GET", "/api/health")) return json({ ok: true, service: "neuroconecta-api", environment: env.APP_ENV, databaseKey: Boolean(env.SUPABASE_SERVICE_ROLE_KEY) });
   if (at("GET", "/api/auth/check-google-provider")) return checkGoogleProvider(request, env);
 
   if (pathname.startsWith("/api/")) {

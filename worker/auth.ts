@@ -6,9 +6,10 @@ import { HttpError } from "./http";
 export interface Actor {
   id: string;
   email?: string;
-  /** Autodeclarados no cadastro: servem para exibição, nunca para autorizar. */
+  /** Autodeclarado: serve para exibição, nunca para autorizar. */
   name: string;
-  declaredRole: string;
+  /** Perfil gravado no banco, já aprovado quando depende de aprovação. Assina os registros. */
+  role: string;
 }
 
 export type VerifyToken = (token: string) => Promise<Actor | null>;
@@ -27,8 +28,9 @@ export function supabaseOrigin(env: Env): string | null {
 }
 
 /** O Worker atende várias pessoas ao mesmo tempo: o cliente nunca guarda sessão. */
-export function supabaseClient(origin: string, key: string) {
+export function supabaseClient(origin: string, key: string, token?: string) {
   return createClient(origin, key, {
+    global: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
@@ -52,11 +54,17 @@ export function supabaseVerifier(env: Env): VerifyToken {
     }
     const user = data.user;
     const meta = user.user_metadata ?? {};
+    const profile = await supabaseClient(origin, key, token)
+      .from("profiles")
+      .select("user_role")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profile.error) throw profile.error;
     return {
       id: user.id,
       email: user.email_confirmed_at ? user.email?.toLowerCase() : undefined,
       name: String(meta.preferred_name || meta.full_name || "Usuário").slice(0, 120),
-      declaredRole: meta.user_role && meta.user_role !== "superadmin" ? String(meta.user_role).slice(0, 40) : "pcd",
+      role: profile.data?.user_role ?? "visitante",
     };
   };
 }

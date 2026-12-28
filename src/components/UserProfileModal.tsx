@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { User, X, Plus, Trash2, Save, Shield, Users, Bell, Sparkles, Download, Upload, Database, Calendar } from "lucide-react";
-import { UserProfile, DiagnosisStatus, FocusArea, SupportLevel, UserRole, getAgeCategory, calculateAge } from "../types";
+import { APPROVAL_ROLES, normalizeRole, professionalTypeFor, ROLE_INFO, type AccessRole } from "../lib/access";
+import { UserProfile, DiagnosisStatus, FocusArea, SupportLevel, getAgeCategory, calculateAge } from "../types";
 
 interface UserProfileModalProps {
   isOpen: boolean;
@@ -12,6 +13,8 @@ interface UserProfileModalProps {
 /** Um arquivo de backup não pode trocar o servidor nem a conta aberta. */
 const NOT_IMPORTABLE = new Set(["neuroconecta_supabase_custom_config", "neuroconecta_active_user_id"]);
 
+const SELECTABLE_ROLES: AccessRole[] = ["pcd", "cuidador_familiar", "cuidador", "cuidador_educador", "psicologo", "profissional_apoio", "visitante"];
+
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   isOpen,
   onClose,
@@ -21,8 +24,9 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [name, setName] = useState(userProfile.preferredName);
   const [pronouns, setPronouns] = useState(userProfile.pronouns);
   const [birthDate, setBirthDate] = useState(userProfile.birthDate || "2000-01-01");
-  const [role, setRole] = useState<UserRole>(userProfile.userRole || (userProfile.isSuperAdmin ? "superadmin" : "pcd"));
-  const [profRoleType, setProfRoleType] = useState(userProfile.professionalRoleType || "pcd");
+  const [role, setRole] = useState<AccessRole>(userProfile.isSuperAdmin ? "superadmin" : normalizeRole(userProfile.requestedRole || userProfile.userRole));
+  /** Quem administra não troca o próprio perfil: isso tiraria o acesso à administração. */
+  const roleIsFixed = userProfile.isSuperAdmin || userProfile.userRole === "admin";
   const [profRegisterNum, setProfRegisterNum] = useState(userProfile.professionalRegisterNumber || "");
   const [diagnosis, setDiagnosis] = useState<DiagnosisStatus>(userProfile.diagnosisStatus);
   const [supportLevel, setSupportLevel] = useState<SupportLevel>(userProfile.supportLevel || "nao_especificado");
@@ -112,7 +116,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       pronouns,
       birthDate,
       userRole: role,
-      professionalRoleType: profRoleType as any,
+      professionalRoleType: professionalTypeFor(role),
       professionalRegisterNumber: profRegisterNum.trim() || undefined,
       diagnosisStatus: diagnosis,
       supportLevel,
@@ -200,36 +204,21 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </label>
             <select
               value={role}
-              onChange={(e) => {
-                const newRole = e.target.value as UserRole;
-                setRole(newRole);
-                if (newRole === "cuidador_educador" || newRole === "educador_aee") setProfRoleType("educador");
-                else if (newRole === "profissional_apoio") setProfRoleType("terapeuta");
-                else setProfRoleType("pcd");
-              }}
-              className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 text-xs font-semibold focus:outline-none focus:border-teal-500"
+              disabled={roleIsFixed}
+              onChange={(e) => setRole(e.target.value as AccessRole)}
+              className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 text-xs font-semibold focus:outline-none focus:border-teal-500 disabled:opacity-70"
             >
-              <option value="pcd">🧩 Pessoa / Usuário(a) (Autonomia, rotina, comunicação e autorregulação)</option>
-              <option value="cuidador_familiar">🏡 Família / Cuidador(a) (Acompanhamento e registro colaborativo)</option>
-              <option value="cuidador_educador">🎓 Educador(a) / Escola / AEE (Acomodações DUA e Minuta PEI)</option>
-              <option value="profissional_apoio">🤝 Profissional de Apoio (Terapia, Psicopedagogia ou Apoio Funcional)</option>
-              {userProfile.isSuperAdmin && <option value="superadmin">⚡ Administrador(a) do Sistema (Gestão técnica)</option>}
+              {(roleIsFixed ? [role] : SELECTABLE_ROLES).map((r) => (
+                <option key={r} value={r}>{ROLE_INFO[r].label}</option>
+              ))}
             </select>
+            <p className="text-xs text-slate-300">
+              {ROLE_INFO[role].description}.
+              {APPROVAL_ROLES.includes(role) && role !== userProfile.userRole && " Este perfil precisa da aprovação de um administrador."}
+            </p>
 
-            {role === "profissional_apoio" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-300">Área de Atuação</label>
-                  <select
-                    value={profRoleType}
-                    onChange={(e) => setProfRoleType(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100"
-                  >
-                    <option value="terapeuta">Terapeuta Ocupacional / Fonoaudiólogo(a)</option>
-                    <option value="psicologo">Psicólogo(a) / Neuropsicólogo(a)</option>
-                    <option value="educador">Psicopedagogo(a) / Especialista em Inclusão</option>
-                  </select>
-                </div>
+            {(role === "profissional_apoio" || role === "psicologo") && (
+              <div className="pt-2">
                 <div className="space-y-1">
                   <label className="block text-xs font-semibold text-slate-300">
                     Registro Profissional (Conselho / Órgão)
@@ -245,7 +234,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
             )}
 
-            {(role === "cuidador_educador" || role === "educador_aee") && (
+            {role === "cuidador_educador" && (
               <div className="space-y-1 pt-2">
                 <label className="block text-xs font-semibold text-slate-300">Instituição de Ensino / Matrícula / Registro</label>
                 <input

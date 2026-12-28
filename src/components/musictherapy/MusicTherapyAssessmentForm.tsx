@@ -18,6 +18,7 @@ import {
   CheckSquare,
   Lock
 } from "lucide-react";
+import { notifyDeviceOnly } from "../../utils/saveNotice";
 import { 
   MusicotherapyCase, 
   MusicotherapyAssessment,
@@ -277,7 +278,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
     try {
       await musicotherapyService.saveAssessment(payload);
     } catch {
-      // Salva localmente se offline
+      notifyDeviceOnly("Avaliação de musicoterapia");
     }
 
     const nextList = [payload, ...assessments.filter((a) => a.id !== payload.id)];

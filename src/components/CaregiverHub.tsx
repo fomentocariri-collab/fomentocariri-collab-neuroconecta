@@ -166,14 +166,6 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
       note: newNote.trim(),
       tag: newTag,
     };
-    const updated = [newEntry, ...logs];
-    setLogs(updated);
-    try {
-      localStorage.setItem("neuroconecta_caregiver_logs", JSON.stringify(updated));
-    } catch (e) {
-      console.error(e);
-    }
-
     // Persiste no backend seguro com auditoria e vínculo de autor
     try {
       await Lote1Api.createDiaryEntry(
@@ -191,10 +183,17 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
         },
         profile
       );
-    } catch (e) {
-      console.error("Erro ao sincronizar observação com backend:", e);
+    } catch {
+      return; // o aviso já está na tela e o texto digitado continua no formulário
     }
 
+    const updated = [newEntry, ...logs];
+    setLogs(updated);
+    try {
+      localStorage.setItem("neuroconecta_caregiver_logs", JSON.stringify(updated));
+    } catch (e) {
+      console.error(e);
+    }
     setNewNote("");
   };
 
@@ -230,7 +229,11 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
       status: peiStatus,
     };
 
-    await Lote1Api.createPeiVersion(newDraft, profile);
+    try {
+      await Lote1Api.createPeiVersion(newDraft, profile);
+    } catch {
+      return; // o aviso já está na tela e o texto digitado continua no formulário
+    }
     await loadPeiVersions();
     setSavedPeiStatus(true);
     setTimeout(() => setSavedPeiStatus(false), 3000);
@@ -264,7 +267,11 @@ export const CaregiverHub: React.FC<CaregiverHubProps> = ({
       time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
     };
 
-    await Lote1Api.createSchoolFamilyMessage(msg, profile);
+    try {
+      await Lote1Api.createSchoolFamilyMessage(msg, profile);
+    } catch {
+      return; // o aviso já está na tela e o texto digitado continua no formulário
+    }
     setNewMsgContent("");
     await loadSchoolMessages();
   };

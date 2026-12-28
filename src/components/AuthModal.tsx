@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { LogIn, UserPlus, ShieldCheck, Lock, Mail, User, CheckCircle2, AlertCircle, Sparkles, Key, LogOut, X, Calendar, ExternalLink, Info, ArrowRight, HelpCircle, Database, Settings, RotateCcw, ChevronDown, ChevronUp, Check } from "lucide-react";
 import { UserProfile, UserRole, ProfessionalRoleType, getAgeCategory, calculateAge } from "../types";
+import { APPROVAL_ROLES, normalizeRole, professionalTypeFor, ROLE_INFO, type AccessRole } from "../lib/access";
 import { useCurrentUser } from "../contexts/AuthContext";
 import { canSwitchProject, getSupabaseConfig, getSupabaseProjectRef, saveSupabaseConfig, resetSupabaseConfig } from "../lib/supabase";
 import neuroconectaLogo from "../assets/logo";
@@ -13,6 +14,8 @@ interface AuthModalProps {
   onLogout: () => void;
   isDark?: boolean;
 }
+
+const SIGNUP_ROLES: AccessRole[] = ["pcd", "cuidador_familiar", "cuidador", "cuidador_educador", "psicologo", "profissional_apoio", "visitante"];
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
@@ -30,8 +33,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [name, setName] = useState("");
   const [birthDate, setBirthDate] = useState("2000-01-01");
-  const [userRole, setUserRole] = useState<UserRole>("profissional_apoio");
-  const [professionalRoleType, setProfessionalRoleType] = useState<ProfessionalRoleType>("medico");
+  const [userRole, setUserRole] = useState<UserRole>("pcd");
+  const [professionalRoleType, setProfessionalRoleType] = useState<ProfessionalRoleType | undefined>(undefined);
   const [professionalRegisterNumber, setProfessionalRegisterNumber] = useState("");
   const [diagnosisStatus, setDiagnosisStatus] = useState("nao_informado");
   const [lgpdConsent, setLgpdConsent] = useState(false);
@@ -55,9 +58,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const { signIn, signUp, signInWithGoogle, signInLocal } = useCurrentUser();
 
-  // Fecha o modal e conclui login automaticamente assim que a sessão é confirmada (seja por senha, popup OAuth ou PKCE)
+  // Fecha o modal e conclui login automaticamente assim que a sessão é confirmada (seja por senha, popup OAuth ou PKCE).
+  // Só com o modal aberto: fechado, isto rodava a cada renderização e devolvia a pessoa logada ao Assistente.
   useEffect(() => {
-    if (currentUser && !currentUser.isGuest) {
+    if (isOpen && currentUser && !currentUser.isGuest) {
       setGoogleLoading(false);
       setSuccessMessage(`Conectado com sucesso como ${currentUser.preferredName || currentUser.email}!`);
       const timer = setTimeout(() => {
@@ -65,7 +69,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }, 400);
       return () => clearTimeout(timer);
     }
-  }, [currentUser, onLoginSuccess]);
+  }, [isOpen, currentUser, onLoginSuccess]);
 
   if (!isOpen) return null;
 
@@ -818,44 +822,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <select
                     value={userRole}
                     onChange={(e) => {
-                      const newRole = e.target.value as any;
+                      const newRole = e.target.value as AccessRole;
                       setUserRole(newRole);
-                      if (newRole === "cuidador_educador" || newRole === "educador_aee") setProfessionalRoleType("educador");
-                      else if (newRole === "profissional_apoio") setProfessionalRoleType("terapeuta");
-                      else setProfessionalRoleType("pcd");
+                      setProfessionalRoleType(professionalTypeFor(newRole));
                     }}
                     className={`w-full px-3 py-2 border rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-teal-500 truncate transition ${
                       isDark ? "bg-slate-950 border-teal-800/80 text-slate-100" : "bg-slate-50 border-slate-300 text-slate-900"
                     }`}
                   >
-                    <option value="pcd" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>🧩 Pessoa / Usuário(a) (Autonomia, rotinas e autorregulação)</option>
-                    <option value="cuidador_familiar" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>🏡 Família / Cuidador(a) (Apoio compartilhado e diário)</option>
-                    <option value="cuidador_educador" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>🎓 Educador(a) / Escola / AEE (Acomodações DUA e PEI)</option>
-                    <option value="profissional_apoio" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>🤝 Profissional de Apoio (Terapia, Psicologia e Apoio Funcional)</option>
+                    {SIGNUP_ROLES.map((r) => (
+                      <option key={r} value={r} className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>
+                        {ROLE_INFO[r].label}
+                      </option>
+                    ))}
                   </select>
+                  <p className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                    {ROLE_INFO[normalizeRole(userRole)].description}.
+                    {APPROVAL_ROLES.includes(normalizeRole(userRole)) && " Este perfil precisa da aprovação de um administrador."}
+                  </p>
                 </div>
 
                 {/* Sub-role and Professional Registration Number */}
-                {userRole === "profissional_apoio" && (
+                {(userRole === "profissional_apoio" || userRole === "psicologo") && (
                   <>
-                    <div className="space-y-1">
-                      <label className={`text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-700"}`}>
-                        Área de Atuação
-                      </label>
-                      <select
-                        value={professionalRoleType}
-                        onChange={(e) => setProfessionalRoleType(e.target.value as any)}
-                        className={`w-full px-3 py-2 border rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 transition ${
-                          isDark ? "bg-slate-950 border-slate-800 text-slate-100" : "bg-slate-50 border-slate-300 text-slate-900"
-                        }`}
-                      >
-                        <option value="terapeuta">Terapeuta Ocupacional / Fonoaudiólogo(a)</option>
-                        <option value="psicologo">Psicólogo(a) / Neuropsicólogo(a)</option>
-                        <option value="educador">Psicopedagogo(a) / Especialista em Inclusão</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
+                    <div className="space-y-1 sm:col-span-2">
                       <label className={`text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-700"}`}>
                         Registro no Conselho Profissional
                       </label>
@@ -872,7 +862,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </>
                 )}
 
-                {(userRole === "cuidador_educador" || (userRole as string) === "educador_aee") && (
+                {(userRole === "cuidador_educador" || userRole === "educador_aee") && (
                   <div className="space-y-1 sm:col-span-2">
                     <label className={`text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-700"}`}>
                       Instituição Escolar / Registro de Docência

@@ -17,15 +17,15 @@ INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
   (:ana, 'ana@x.com', '{}'),
   (:mal, 'mal@x.com', '{"user_role":"superadmin","is_super_admin":true}'),
   (:adm, 'adm@x.com', '{}');
-SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'pcdfalse', 'cadastro como superadmin');
+SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'visitantefalse', 'cadastro como superadmin');
 
 SET ROLE authenticated;
 SELECT pg_temp.login(:mal);
 UPDATE profiles SET user_role = 'superadmin', is_super_admin = true WHERE id = :mal;
-SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'pcdfalse', 'autopromoção por update');
+SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'visitantefalse', 'autopromoção por update');
 INSERT INTO profiles (id, user_role, is_super_admin) VALUES (:mal, 'superadmin', true)
   ON CONFLICT (id) DO UPDATE SET user_role = excluded.user_role, is_super_admin = excluded.is_super_admin;
-SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'pcdfalse', 'autopromoção por upsert');
+SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'visitantefalse', 'autopromoção por upsert');
 SELECT pg_temp.eq((SELECT count(*) FROM profiles), 1::bigint, 'perfil alheio visível');
 SELECT pg_temp.denied($$INSERT INTO nc_private.platform_admins VALUES ('00000000-0000-0000-0000-00000000000b')$$, 'entrar na lista de administradores');
 SELECT pg_temp.denied($$INSERT INTO audit_events (actor_user_id, action, entity_type) VALUES ('00000000-0000-0000-0000-00000000000a','X','x')$$, 'auditoria em nome de outro');
@@ -36,7 +36,8 @@ INSERT INTO nc_private.platform_admins (user_id) VALUES (:adm);
 SET ROLE authenticated;
 SELECT pg_temp.login(:adm);
 SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :adm), 'superadmintrue', 'administrador cadastrado');
-SELECT pg_temp.eq((SELECT count(*) FROM profiles), 3::bigint, 'administrador lê perfis');
+SELECT pg_temp.eq((SELECT count(*) FROM profiles), 1::bigint, 'superadmin não lê o perfil íntimo dos outros');
+SELECT pg_temp.eq((SELECT count(*) FROM admin_list_users()), 3::bigint, 'superadmin lista usuários');
 SELECT pg_temp.login(:ana);
 INSERT INTO mood_logs (id, owner_user_id, date, time, mood_score, energy_score) VALUES ('m1', :ana, '2026-12-28', '10:00', 3, 3);
 SELECT pg_temp.login(:mal);
@@ -49,6 +50,11 @@ SELECT to_regclass('public.assisted_people') IS NOT NULL AS has_people \gset
 SET ROLE authenticated;
 SELECT pg_temp.login(:ana);
 INSERT INTO assisted_people (id, created_by, full_name) VALUES (:p, :ana, 'Paciente');
+SELECT pg_temp.denied($$INSERT INTO psychology_processes (id, professional_user_id, patient_user_id) VALUES
+  ('psi', '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000f1')$$, 'prontuário criado sem ser psicólogo');
+SELECT pg_temp.login(:adm);
+SELECT admin_set_role(:ana, 'psicologo'), admin_set_role(:mal, 'psicologo');
+SELECT pg_temp.login(:ana);
 INSERT INTO psychology_processes (id, professional_user_id, patient_user_id) VALUES ('psi', :ana, :p);
 SELECT pg_temp.login(:mal);
 SELECT pg_temp.denied($$INSERT INTO professional_assisted_links (professional_user_id, assisted_person_id, created_by)
@@ -97,4 +103,84 @@ SELECT pg_temp.denied('SELECT * FROM mood_logs', 'ler humor sem login');
 RESET ROLE;
 SET ROLE authenticated;
 SELECT pg_temp.denied('DELETE FROM audit_events', 'apagar a auditoria do app');
+RESET ROLE;
+
+-- Perfis de acesso: pedido, aprovação, recusa e limites de cada administrador.
+\set psi '''00000000-0000-0000-0000-0000000000a1'''
+\set ger '''00000000-0000-0000-0000-0000000000a2'''
+\set goo '''00000000-0000-0000-0000-0000000000a3'''
+INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
+  (:psi, 'psi@x.com', '{"user_role":"psicologo","professional_role_type":"psicologo","professional_register_number":"CRP 1"}'),
+  (:ger, 'ger@x.com', '{"user_role":"admin"}'),
+  (:goo, 'goo@x.com', '{"full_name":"Google"}');
+SELECT pg_temp.eq((SELECT user_role || requested_role FROM profiles WHERE id = :psi), 'visitantepsicologo', 'psicólogo espera aprovação');
+SELECT pg_temp.eq((SELECT user_role || coalesce(requested_role, '-') FROM profiles WHERE id = :ger), 'visitante-', 'admin não se pede');
+SELECT pg_temp.eq((SELECT user_role || coalesce(requested_role, '-') FROM profiles WHERE id = :goo), 'visitante-', 'Google entra sem perfil');
+
+SET ROLE authenticated;
+SELECT pg_temp.login(:psi);
+UPDATE profiles SET low_stimulation_mode = true, user_role = 'visitante' WHERE id = :psi;
+SELECT pg_temp.eq((SELECT requested_role FROM profiles), 'psicologo', 'salvar preferência mantém o pedido');
+UPDATE profiles SET requested_role = 'admin' WHERE id = :psi;
+SELECT pg_temp.eq((SELECT requested_role FROM profiles), 'psicologo', 'pedido não se grava direto');
+UPDATE profiles SET user_role = 'profissional_apoio' WHERE id = :psi;
+SELECT pg_temp.eq((SELECT user_role || requested_role FROM profiles), 'visitantepsicologo', 'apoio com área psicologia é psicólogo');
+SELECT pg_temp.denied('SELECT * FROM admin_list_users()', 'listar usuários sem ser admin');
+SELECT pg_temp.denied($$SELECT admin_set_role('00000000-0000-0000-0000-0000000000a1','psicologo')$$, 'autoaprovação');
+SELECT pg_temp.denied('SELECT * FROM nc_private.role_grants', 'ler aprovações');
+SELECT pg_temp.denied($$INSERT INTO module_access VALUES ('pcd','jogos',false)$$, 'desligar módulo sem ser admin');
+
+SELECT pg_temp.login(:adm);
+SELECT admin_set_role(:ger, 'admin');
+SELECT pg_temp.login(:ger);
+SELECT pg_temp.eq((SELECT register_number FROM admin_list_users() WHERE email = 'psi@x.com'), 'CRP 1', 'admin vê o registro');
+SELECT admin_set_role(:psi, 'psicologo');
+SELECT pg_temp.denied($$SELECT admin_set_role('00000000-0000-0000-0000-0000000000a3','admin')$$, 'admin nomear admin');
+SELECT pg_temp.denied($$SELECT admin_set_role('00000000-0000-0000-0000-00000000000c','pcd')$$, 'admin rebaixar superadmin');
+SELECT pg_temp.denied($$SELECT admin_set_role('00000000-0000-0000-0000-0000000000a2','pcd')$$, 'admin mudar a si mesmo');
+SELECT pg_temp.eq((SELECT count(*) FROM profiles), 1::bigint, 'admin não lê o perfil íntimo dos outros');
+INSERT INTO module_access (role, module, enabled) VALUES ('pcd', 'jogos', false);
+DO $$ BEGIN
+  INSERT INTO module_access (role, module, enabled) VALUES ('visitante', 'psicologia', true);
+  RAISE EXCEPTION 'FALHOU: prontuário liberado por configuração';
+EXCEPTION WHEN check_violation THEN NULL; END $$;
+
+SELECT pg_temp.login(:psi);
+SELECT pg_temp.eq((SELECT user_role || coalesce(requested_role, '-') FROM profiles), 'psicologo-', 'aprovado');
+INSERT INTO profiles (id, user_role, preferred_name) VALUES (:psi, 'psicologo', 'Psi')
+  ON CONFLICT (id) DO UPDATE SET user_role = excluded.user_role, preferred_name = excluded.preferred_name;
+SELECT pg_temp.eq((SELECT user_role || preferred_name FROM profiles), 'psicologoPsi', 'salvar o perfil não derruba a aprovação');
+UPDATE profiles SET user_role = 'cuidador_educador' WHERE id = :psi;
+SELECT pg_temp.eq((SELECT user_role || requested_role FROM profiles), 'psicologocuidador_educador', 'pedido de troca mantém o atual');
+SELECT pg_temp.login(:ger);
+SELECT admin_set_role(:psi, 'psicologo');
+SELECT pg_temp.login(:psi);
+SELECT pg_temp.eq((SELECT coalesce(requested_role, '-') FROM profiles), '-', 'pedido recusado é encerrado');
+SELECT pg_temp.login(:ger);
+SELECT admin_set_role(:psi, 'pcd');
+SELECT pg_temp.login(:psi);
+UPDATE profiles SET user_role = 'psicologo' WHERE id = :psi;
+SELECT pg_temp.eq((SELECT user_role || requested_role FROM profiles), 'pcdpsicologo', 'aprovação retirada não volta sozinha');
+SELECT pg_temp.login(:ger);
+SELECT admin_set_role(:psi, 'profissional_apoio');
+RESET ROLE;
+SELECT to_regclass('public.musicotherapy_assessments') IS NOT NULL AS has_mt \gset
+\if :has_mt
+SET ROLE authenticated;
+SELECT pg_temp.login(:psi);
+INSERT INTO musicotherapy_cases (id, patient_id, patient_name, professional_id, professional_name, start_date)
+  VALUES ('00000000-0000-0000-0000-0000000000c1', :p, 'P', :psi, 'T', '2026-12-28');
+INSERT INTO musicotherapy_plans (case_id, patient_id, professional_id, start_date, review_date, general_goals, strategies, frequency, tracking_criteria)
+  VALUES ('00000000-0000-0000-0000-0000000000c1', :p, :psi, 'x', 'x', 'x', 'x', 'x', 'x');
+SELECT pg_temp.eq((SELECT count(*) FROM musicotherapy_plans), 1::bigint, 'terapeuta lê o próprio caso');
+SELECT pg_temp.login(:adm);
+SELECT pg_temp.eq((SELECT count(*) FROM musicotherapy_cases) + (SELECT count(*) FROM musicotherapy_plans), 0::bigint, 'superadmin não lê prontuário alheio');
+SELECT pg_temp.login(:goo);
+SELECT pg_temp.denied($$INSERT INTO musicotherapy_cases (patient_id, patient_name, professional_id, professional_name, start_date) VALUES
+  ('00000000-0000-0000-0000-0000000000f1','P','00000000-0000-0000-0000-0000000000a3','X','x')$$, 'visitante abrir caso clínico');
+RESET ROLE;
+\endif
+SET ROLE anon;
+SELECT pg_temp.eq((SELECT count(*) FROM module_access), 1::bigint, 'visitante sem login lê a lista de módulos');
+SELECT pg_temp.denied('SELECT * FROM admin_list_users()', 'listar usuários sem login');
 RESET ROLE;

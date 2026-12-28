@@ -1,8 +1,5 @@
 # Publicar o NeuroConecta no Cloudflare
 
-Mesma estrutura do Xilomaps: um Worker (`worker/index.ts`) atende `/api/*` e serve o site compilado em `dist`.
-A diferença é o banco: aqui é Supabase, não Firebase. Por isso não há KV de sessões, que ficam no Supabase.
-
 ## 1. Supabase
 
 1. No [painel](https://supabase.com/dashboard), restaure o projeto ou crie um novo.
@@ -13,6 +10,7 @@ A diferença é o banco: aqui é Supabase, não Firebase. Por isso não há KV d
    4. `supabase/migrations/20261228120000_seguranca.sql`
    5. `supabase/migrations/20261228160000_registros_servidor.sql`
    6. `supabase/migrations/20261228170000_permissoes_api.sql`
+   7. `supabase/migrations/20261228190000_perfis_de_acesso.sql` (rode antes de publicar a versão do app que a usa)
 3. Em **Settings > API Keys**, separe a chave pública (publishable) e a secreta (secret).
 
 ## 2. Configuração pública

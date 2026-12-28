@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { notifyDeviceOnly, notifyStaleRead } from "../utils/saveNotice";
 import { auditService } from "./auditService";
 import { assistedPeopleService } from "./assistedPeopleService";
 import { 
@@ -541,6 +542,12 @@ export const smartPlannerService = {
 
       if (error) {
         console.warn("[SmartPlannerService] Aviso ao buscar psychology_processes no Supabase:", error.message);
+        // 22P02: o acompanhamento genérico não tem id de banco e só existe no aparelho.
+        if (error.code !== "22P02") {
+          notifyStaleRead("Aliança terapêutica");
+          // Começar um processo em branco aqui esconderia o que já está no banco.
+          if (!localBackup) throw new Error(`Falha ao consultar a aliança terapêutica: ${error.message}`);
+        }
         if (localBackup) return localBackup;
       }
 
@@ -568,6 +575,7 @@ export const smartPlannerService = {
     } catch (e: any) {
       console.warn("[SmartPlannerService] Falha de rede ao consultar processo no Supabase, usando backup local:", e?.message);
       if (localBackup) return localBackup;
+      throw e;
     }
 
     if (localBackup) return localBackup;
@@ -632,9 +640,11 @@ export const smartPlannerService = {
 
       if (error) {
         console.warn("[SmartPlannerService] Aviso ao persistir psychology_processes remoto:", error.message);
+        notifyDeviceOnly("Aliança terapêutica");
       }
     } catch (e: any) {
-      console.warn("[SmartPlannerService] Falha de conexão ao gravar no Supabase, mantido em cache seguro:", e?.message);
+      console.warn("[SmartPlannerService] Falha de conexão ao gravar no Supabase, mantido no aparelho:", e?.message);
+      notifyDeviceOnly("Aliança terapêutica");
     }
 
     try {

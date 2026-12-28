@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { FunctionalSupportPlan, UserProfile } from "../types";
 import { Lote1Api } from "../services/lote1Client";
+import { notifyNotSaved } from "../utils/saveNotice";
 
 interface FunctionalPlanModalProps {
   isOpen: boolean;
@@ -59,7 +60,14 @@ export const FunctionalPlanModal: React.FC<FunctionalPlanModalProps> = ({
 
   const loadPlan = async () => {
     setLoading(true);
-    const data = await Lote1Api.getFunctionalPlan(subjectId, userProfile);
+    let data: FunctionalSupportPlan;
+    try {
+      data = await Lote1Api.getFunctionalPlan(subjectId, userProfile);
+    } catch {
+      setPlan(null); // sem o plano verdadeiro, salvar fica bloqueado
+      setLoading(false);
+      return;
+    }
     setPlan(data);
     setCommPrefs(data.communicationPreferences || []);
     setOverloadSigns(data.sensoryOverloadSigns || []);
@@ -80,22 +88,31 @@ export const FunctionalPlanModal: React.FC<FunctionalPlanModalProps> = ({
   if (!isOpen) return null;
 
   const handleSave = async () => {
-    if (!plan) return;
+    if (!plan) {
+      notifyNotSaved("Plano de apoio", "O plano atual não foi carregado. Feche esta janela e abra de novo.");
+      return;
+    }
     setLoading(true);
-    const updated = await Lote1Api.updateFunctionalPlan(
-      {
-        ...plan,
-        communicationPreferences: commPrefs,
-        sensoryOverloadSigns: overloadSigns,
-        helpfulStrategies: strategies,
-        whatToAvoid: avoids,
-        transitionAlerts,
-        breakRequestProtocol: breakProtocol,
-        schoolAccommodationsAgreed: schoolAccs,
-        subjectName: userProfile.preferredName,
-      },
-      userProfile
-    );
+    let updated: FunctionalSupportPlan;
+    try {
+      updated = await Lote1Api.updateFunctionalPlan(
+        {
+          ...plan,
+          communicationPreferences: commPrefs,
+          sensoryOverloadSigns: overloadSigns,
+          helpfulStrategies: strategies,
+          whatToAvoid: avoids,
+          transitionAlerts,
+          breakRequestProtocol: breakProtocol,
+          schoolAccommodationsAgreed: schoolAccs,
+          subjectName: userProfile.preferredName,
+        },
+        userProfile
+      );
+    } catch {
+      setLoading(false);
+      return; // o aviso já está na tela e a edição continua aberta
+    }
     setPlan(updated);
     setIsEditing(false);
     setSavedStatus(true);
