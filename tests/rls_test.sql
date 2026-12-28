@@ -61,14 +61,21 @@ SELECT to_regclass('public.assisted_people') IS NOT NULL AS has_people \gset
 \set p '''00000000-0000-0000-0000-0000000000f1'''
 SET ROLE authenticated;
 SELECT pg_temp.login(:ana);
+SELECT pg_temp.denied($$INSERT INTO assisted_people (created_by, full_name, birth_date) VALUES ('00000000-0000-0000-0000-00000000000a', 'X', '1990-01-01')$$, 'cadastrar outra pessoa sem ser profissional');
+SELECT pg_temp.denied($$INSERT INTO planned_activities (id, professional_user_id, title, objective) VALUES ('x', '00000000-0000-0000-0000-00000000000a', 't', 'o')$$, 'planejar sem o módulo');
+RESET ROLE;
 INSERT INTO assisted_people (id, created_by, full_name, birth_date) VALUES (:p, :ana, 'Paciente', '1990-01-01');
+SET ROLE authenticated;
+SELECT pg_temp.login(:ana);
 SELECT pg_temp.denied($$INSERT INTO psychology_processes (id, professional_user_id, patient_user_id) VALUES
   ('psi', '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000f1')$$, 'prontuário criado sem ser psicólogo');
 SELECT pg_temp.login(:adm);
 SELECT admin_set_role(:ana, 'psicologo'), admin_set_role(:mal, 'psicologo');
 SELECT pg_temp.login(:ana);
 INSERT INTO psychology_processes (id, professional_user_id, patient_user_id) VALUES ('psi', :ana, :p);
+INSERT INTO planned_activities (id, professional_user_id, title, objective, status, is_template) VALUES ('modelo', :ana, 't', 'o', 'DRAFT', true);
 SELECT pg_temp.login(:mal);
+SELECT pg_temp.eq((SELECT count(*) FROM planned_activities), 0::bigint, 'modelo de atividade de outra conta');
 SELECT pg_temp.denied($$INSERT INTO professional_assisted_links (professional_user_id, assisted_person_id, created_by)
   VALUES ('00000000-0000-0000-0000-00000000000b','00000000-0000-0000-0000-0000000000f1','00000000-0000-0000-0000-00000000000b')$$, 'autovínculo a paciente alheio');
 SELECT pg_temp.eq((SELECT count(*) FROM psychology_processes), 0::bigint, 'prontuário sem vínculo');

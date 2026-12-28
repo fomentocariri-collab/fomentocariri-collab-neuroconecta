@@ -13,6 +13,11 @@ import {
   Tag
 } from "lucide-react";
 import { AssistedUserSummary } from "../../types";
+import type { CreateAssistedPersonParams } from "../../services/assistedPeopleService";
+import { useAccess } from "../../contexts/AccessContext";
+import { useCurrentUser } from "../../contexts/AuthContext";
+import { isAdult } from "../../lib/age";
+import { GuardianAuthorization } from "../musictherapy/GuardianAuthorization";
 
 interface UserSelectModalProps {
   isOpen: boolean;
@@ -20,14 +25,9 @@ interface UserSelectModalProps {
   assistedUsers: AssistedUserSummary[];
   selectedUserId?: string | null;
   onSelectUser: (user: AssistedUserSummary | null) => void;
-  onAddNewUser: (newUserParams: {
-    displayName: string;
-    preferredName?: string;
-    registrationNumber?: string;
-    gradeLevel?: string;
-    institutionName?: string;
-    relationshipType: "aluno" | "aprendente" | "paciente" | "assistido";
-  }) => Promise<void>;
+  onAddNewUser: (newUserParams: CreateAssistedPersonParams) => Promise<void>;
+  /** Falso quando a tela só precisa escolher uma pessoa. */
+  allowUnlinked?: boolean;
   isDark?: boolean;
 }
 
@@ -38,12 +38,17 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
   selectedUserId,
   onSelectUser,
   onAddNewUser,
+  allowUnlinked = true,
   isDark = true,
 }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newRegistration, setNewRegistration] = useState("");
+  const [newBirthDate, setNewBirthDate] = useState("");
+  const [isMinor, setIsMinor] = useState(false);
+  const { userProfile } = useCurrentUser();
+  // Só estes perfis podem pedir a autorização do responsável (create_care_invite, no banco).
+  const canAskGuardian = ["psicologo", "profissional_apoio", "superadmin"].includes(useAccess().role);
   const [newGrade, setNewGrade] = useState("");
   const [newInstitution, setNewInstitution] = useState("");
   const [newRelationship, setNewRelationship] = useState<"aluno" | "aprendente" | "paciente">("aluno");
@@ -58,7 +63,6 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
     return (
       user.displayName.toLowerCase().includes(term) ||
       (user.preferredName && user.preferredName.toLowerCase().includes(term)) ||
-      (user.registrationNumber && user.registrationNumber.toLowerCase().includes(term)) ||
       (user.institutionName && user.institutionName.toLowerCase().includes(term)) ||
       (user.gradeLevel && user.gradeLevel.toLowerCase().includes(term))
     );
@@ -67,6 +71,9 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
   const handleCreateNewUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || isSubmitting) return;
+    const adult = isAdult(newBirthDate);
+    if (adult === null) return setFormError("Informe uma data de nascimento válida.");
+    if (!adult) return setIsMinor(true);
 
     setIsSubmitting(true);
     setFormError(null);
@@ -74,8 +81,7 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
     try {
       await onAddNewUser({
         displayName: newName.trim(),
-        preferredName: newName.trim().split(" ")[0],
-        registrationNumber: newRegistration.trim() || undefined,
+        birthDate: newBirthDate,
         gradeLevel: newGrade.trim() || undefined,
         institutionName: newInstitution.trim() || undefined,
         relationshipType: newRelationship,
@@ -83,13 +89,13 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
 
       setIsAddingNew(false);
       setNewName("");
-      setNewRegistration("");
+      setNewBirthDate("");
       setNewGrade("");
       setNewInstitution("");
       onClose();
     } catch (err: any) {
       console.error("Erro ao cadastrar atendido:", err);
-      setFormError(err.message || "Falha ao gravar no Supabase. Verifique a conexão.");
+      setFormError(err.message || "O servidor não confirmou o cadastro. Tente de novo.");
     } finally {
       setIsSubmitting(false);
     }
@@ -125,7 +131,7 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
         {/* Conteúdo */}
         <div className="p-5 overflow-y-auto space-y-4 flex-1">
           {/* Opção sem vínculo (Criar como modelo para biblioteca) */}
-          <div
+          {allowUnlinked && <div
             onClick={() => {
               onSelectUser(null);
               onClose();
@@ -150,23 +156,23 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
             {(selectedUserId === null || selectedUserId === undefined) && (
               <Check className="w-4 h-4 text-teal-400 shrink-0" />
             )}
-          </div>
+          </div>}
 
-          <div className="relative">
+          {allowUnlinked && <div className="relative">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-slate-800" />
             </div>
             <div className="relative flex justify-center text-[10px] uppercase font-bold text-slate-500">
-              <span className="bg-slate-900 px-3">Ou escolha do seu escopo autorizado</span>
+              <span className="bg-slate-900 px-3">Ou escolha uma pessoa que você atende</span>
             </div>
-          </div>
+          </div>}
 
           {/* Barra de Busca */}
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Buscar por nome, matrícula, turma ou instituição..."
+              placeholder="Buscar por nome, série ou instituição..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500"
@@ -209,9 +215,6 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
                         <p className="text-[11px] text-slate-400 flex items-center gap-2">
                           <span>{user.gradeLevel || "Série não informada"}</span>
                           {user.institutionName && <span>• {user.institutionName}</span>}
-                          {user.registrationNumber && (
-                            <span className="text-slate-500">({user.registrationNumber})</span>
-                          )}
                         </p>
                       </div>
                     </div>
@@ -233,6 +236,36 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
               <Plus className="w-3.5 h-3.5" />
               <span>Vincular Novo Aprendente / Paciente / Aluno</span>
             </button>
+          ) : isMinor ? (
+            <div className="p-4 bg-slate-950 border border-slate-800 rounded-2xl space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-slate-200">Menor de 18 anos</span>
+                <button type="button" onClick={() => setIsMinor(false)} className="text-slate-400 hover:text-slate-200 text-xs">
+                  Voltar
+                </button>
+              </div>
+              {canAskGuardian ? (
+                <GuardianAuthorization
+                  professionalName={userProfile.preferredName}
+                  professionalRegister={userProfile.professionalRegisterNumber || ""}
+                  selected={null}
+                  onSelect={(p) => {
+                    if (!p) return;
+                    onSelectUser({
+                      id: p.id,
+                      displayName: p.full_name,
+                      birthDate: p.birth_date,
+                      relationshipType: newRelationship,
+                    });
+                    onClose();
+                  }}
+                />
+              ) : (
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  Crianças e adolescentes só entram com a autorização do responsável, que ainda não está disponível para o perfil de escola. Enquanto isso, crie a atividade como modelo, sem o nome do aluno.
+                </p>
+              )}
+            </div>
           ) : (
             <form onSubmit={handleCreateNewUser} className="p-4 bg-slate-950 border border-slate-800 rounded-2xl space-y-3">
               <div className="flex items-center justify-between">
@@ -255,6 +288,17 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
                     placeholder="Ex: Pedro Henrique Silva"
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-teal-500"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="assisted-birth" className="text-[10px] font-semibold text-slate-400">Data de Nascimento</label>
+                  <input
+                    id="assisted-birth"
+                    type="date"
+                    required
+                    value={newBirthDate}
+                    onChange={(e) => setNewBirthDate(e.target.value)}
                     className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-teal-500"
                   />
                 </div>
@@ -307,7 +351,7 @@ export const UserSelectModal: React.FC<UserSelectModalProps> = ({
                 {isSubmitting ? (
                   <>
                     <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Cadastrando no Supabase...</span>
+                    <span>Cadastrando...</span>
                   </>
                 ) : (
                   <span>Cadastrar e Selecionar</span>

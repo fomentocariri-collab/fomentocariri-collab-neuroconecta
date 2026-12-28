@@ -1,7 +1,7 @@
 import { supabase } from "../lib/supabase";
 import { notifyDeviceOnly, notifyStaleRead } from "../utils/saveNotice";
 import { auditService } from "./auditService";
-import { assistedPeopleService } from "./assistedPeopleService";
+import { assistedPeopleService, type CreateAssistedPersonParams } from "./assistedPeopleService";
 import { 
   PlannedActivity, 
   ActivityApplicationRecord, 
@@ -14,6 +14,22 @@ import {
   TherapeuticRuptureAlert,
   PlannerMode
 } from "../types";
+
+/** 42501: o banco recusou pela regra de acesso, por perfil ou por falta da autorização do responsável. */
+const refusal = (error: { code?: string }) =>
+  error.code === "42501"
+    ? "O banco não autorizou. Confira se seu perfil tem o Planejador e, se a pessoa é menor de idade, se a autorização do responsável continua valendo."
+    : "O servidor não confirmou. Tente de novo.";
+
+/** A coluna é de texto e guarda o JSON da devolutiva. */
+const parseFeedback = (raw: unknown) => {
+  if (typeof raw !== "string") return raw ?? undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+};
 
 export const smartPlannerService = {
   // =========================================================================
@@ -34,72 +50,14 @@ export const smartPlannerService = {
   /**
    * Salva ou vincula um novo usuário ao escopo do profissional
    */
-  async linkAssistedUser(
-    professionalUserId: string,
-    params: {
-      displayName: string;
-      preferredName?: string;
-      registrationNumber?: string;
-      gradeLevel?: string;
-      institutionName?: string;
-      relationshipType: "aluno" | "aprendente" | "paciente" | "assistido";
-    }
-  ): Promise<AssistedUserSummary> {
+  async linkAssistedUser(professionalUserId: string, params: CreateAssistedPersonParams): Promise<AssistedUserSummary> {
     return assistedPeopleService.createAndLinkAssistedPerson(professionalUserId, params);
   },
 
-  /**
-   * Recupera o contexto autorizado (mínimo necessário) de um usuário assistido
-   */
-  async getAssistedUserContext(assistedUserId: string): Promise<AssistedUserSummary | null> {
-    if (!assistedUserId) return null;
-
-    try {
-      const { data: person } = await supabase
-        .from("assisted_people")
-        .select("*")
-        .eq("id", assistedUserId)
-        .maybeSingle();
-
-      if (person) {
-        return {
-          id: person.id,
-          displayName: person.full_name,
-          preferredName: person.preferred_name,
-          birthDate: person.birth_date,
-          registrationNumber: person.registration_number,
-          institutionName: person.institution_name,
-          classGroup: person.class_group,
-          relationshipType: "assistido",
-          supportLevel: person.support_level || "nao_especificado",
-          knownStrengths: person.known_strengths || [],
-          knownSensoryPreferences: person.sensory_preferences || [],
-          knownEffectiveStrategies: person.effective_strategies || [],
-        };
-      }
-
-      // Se for id de auth.users / profiles
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", assistedUserId)
-        .maybeSingle();
-
-      if (prof) {
-        return {
-          id: prof.id,
-          displayName: prof.display_name || "Usuário Assistido",
-          preferredName: prof.preferred_name,
-          birthDate: prof.birth_date,
-          relationshipType: "assistido",
-          supportLevel: prof.support_level || "nao_especificado",
-        };
-      }
-    } catch (e) {
-      console.error("[SmartPlannerService] Erro ao buscar contexto do assistido:", e);
-    }
-
-    return null;
+  /** Nome de uma pessoa que este profissional pode ver. */
+  async getAssistedName(assistedPersonId: string): Promise<string | null> {
+    const { data } = await supabase.from("assisted_people").select("full_name").eq("id", assistedPersonId).maybeSingle();
+    return data?.full_name ?? null;
   },
 
   // =========================================================================
@@ -119,14 +77,14 @@ export const smartPlannerService = {
     let query = supabase
       .from("planned_activities")
       .select("*")
-      .or(`professional_user_id.eq.${professionalUserId},assisted_user_id.eq.${professionalUserId}`)
+      .eq("professional_user_id", professionalUserId)
       .order("created_at", { ascending: false });
 
     if (filters?.specialty && (filters.specialty as string) !== "todos" && (filters.specialty as string) !== "todas") {
       query = query.eq("specialty", filters.specialty);
     }
     if (filters?.assistedUserId && filters.assistedUserId !== "todos") {
-      query = query.eq("assisted_user_id", filters.assistedUserId);
+      query = query.eq("assisted_person_id", filters.assistedUserId);
     }
     if (filters?.status && filters.status !== "todos") {
       query = query.eq("status", filters.status);
@@ -199,7 +157,7 @@ export const smartPlannerService = {
 
     if (error) {
       console.error("[SmartPlannerService] Erro ao gravar planned_activities no Supabase:", error);
-      throw new Error(`Falha ao salvar atividade no Supabase: ${error.message}`);
+      throw new Error(refusal(error));
     }
 
     // Auditoria Imutável
@@ -320,7 +278,7 @@ export const smartPlannerService = {
       activity_title: record.activityTitle,
       professional_user_id: record.professionalUserId,
       professional_name: record.professionalName,
-      assisted_user_id: record.assistedUserId,
+      assisted_person_id: record.assistedUserId,
       assisted_user_name: record.assistedUserName,
       applied_date: record.appliedDate,
       was_completed: record.wasCompleted,
@@ -338,7 +296,7 @@ export const smartPlannerService = {
 
     if (appError) {
       console.error("[SmartPlannerService] Erro ao gravar activity_applications:", appError);
-      throw new Error(`Falha ao registrar aplicação no Supabase: ${appError.message}`);
+      throw new Error(refusal(appError));
     }
 
     // 2. Marca a atividade como APPLIED
@@ -375,7 +333,7 @@ export const smartPlannerService = {
     const { data, error } = await supabase
       .from("activity_applications")
       .select("*")
-      .eq("assisted_user_id", assistedUserId)
+      .eq("assisted_person_id", assistedUserId)
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -390,7 +348,7 @@ export const smartPlannerService = {
       activityTitle: d.activity_title,
       professionalUserId: d.professional_user_id,
       professionalName: d.professional_name,
-      assistedUserId: d.assisted_user_id,
+      assistedUserId: d.assisted_person_id,
       assistedUserName: d.assisted_user_name,
       appliedDate: d.applied_date,
       wasCompleted: d.was_completed,
@@ -400,7 +358,7 @@ export const smartPlannerService = {
       strategiesWorked: d.strategies_worked || [],
       difficultiesObserved: d.difficulties_observed,
       adaptationsMade: d.adaptations_made,
-      learnerFeedback: d.learner_feedback,
+      learnerFeedback: parseFeedback(d.learner_feedback),
       observations: d.observations,
       nextSteps: d.next_steps,
       createdAt: d.created_at,
@@ -418,7 +376,10 @@ export const smartPlannerService = {
     const { data, error } = await supabase
       .from("psychopedagogy_plans")
       .select("*")
-      .eq("assisted_user_id", assistedUserId)
+      .eq("assisted_person_id", assistedUserId)
+      .eq("professional_user_id", professionalUserId)
+      .order("created_at")
+      .limit(1)
       .maybeSingle();
 
     if (error) {
@@ -430,7 +391,7 @@ export const smartPlannerService = {
       return {
         id: data.id,
         professionalUserId: data.professional_user_id,
-        assistedUserId: data.assisted_user_id,
+        assistedUserId: data.assisted_person_id,
         assistedUserName: data.assisted_user_name,
         demandDescription: data.demand_description,
         developmentContext: data.development_context,
@@ -447,7 +408,7 @@ export const smartPlannerService = {
     }
 
     // Se ainda não existe no Supabase, cria um plano base vinculado
-    const student = await this.getAssistedUserContext(assistedUserId);
+    const studentName = await this.getAssistedName(assistedUserId);
     const planId = crypto.randomUUID ? crypto.randomUUID() : `plan-pp-${Date.now()}`;
     const now = new Date().toISOString();
 
@@ -455,10 +416,10 @@ export const smartPlannerService = {
       id: planId,
       professionalUserId,
       assistedUserId,
-      assistedUserName: student?.displayName || "Aprendente",
+      assistedUserName: studentName || "Aprendente",
       demandDescription: "Acompanhamento das estratégias de autorregulação e aprendizagem no contexto escolar/clínico.",
       developmentContext: "Plano individualizado construído com base nas necessidades observadas.",
-      strengthsObserved: student?.knownStrengths || [],
+      strengthsObserved: [],
       difficultiesObserved: [],
       priorityGoals: [],
       environmentalAdaptations: [],
@@ -484,7 +445,7 @@ export const smartPlannerService = {
     const { error } = await supabase.from("psychopedagogy_plans").upsert({
       id: updatedPlan.id,
       professional_user_id: updatedPlan.professionalUserId,
-      assisted_user_id: updatedPlan.assistedUserId,
+      assisted_person_id: updatedPlan.assistedUserId,
       assisted_user_name: updatedPlan.assistedUserName,
       demand_description: updatedPlan.demandDescription,
       development_context: updatedPlan.developmentContext,
@@ -538,6 +499,9 @@ export const smartPlannerService = {
         .from("psychology_processes")
         .select("*")
         .eq("patient_user_id", patientUserId)
+        .eq("professional_user_id", professionalUserId)
+        .order("created_at")
+        .limit(1)
         .maybeSingle();
 
       if (error) {
@@ -580,7 +544,7 @@ export const smartPlannerService = {
 
     if (localBackup) return localBackup;
 
-    const patient = await this.getAssistedUserContext(patientUserId);
+    const patientName = await this.getAssistedName(patientUserId);
     const procId = crypto.randomUUID ? crypto.randomUUID() : `psy-proc-${Date.now()}`;
     const now = new Date().toISOString();
 
@@ -588,7 +552,7 @@ export const smartPlannerService = {
       id: procId,
       professionalUserId,
       patientUserId,
-      patientName: patient?.displayName || "Paciente",
+      patientName: patientName || "Paciente",
       startDate: now.split("T")[0],
       therapeuticApproach: "Terapia Cognitivo-Comportamental (TCC) Neuroafirmativa",
       collaborativeGoals: [],
@@ -674,7 +638,7 @@ export const smartPlannerService = {
       id: row.id,
       professionalUserId: row.professional_user_id,
       professionalName: row.professional_name,
-      assistedUserId: row.assisted_user_id,
+      assistedUserId: row.assisted_person_id,
       assistedUserName: row.assisted_user_name,
       specialty: row.specialty,
       title: row.title,
@@ -713,7 +677,7 @@ export const smartPlannerService = {
       id: activity.id,
       professional_user_id: activity.professionalUserId,
       professional_name: activity.professionalName,
-      assisted_user_id: activity.assistedUserId || null,
+      assisted_person_id: activity.assistedUserId || null,
       assisted_user_name: activity.assistedUserName || null,
       specialty: activity.specialty,
       title: activity.title,

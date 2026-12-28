@@ -3,7 +3,7 @@ import type { GateState } from "../contexts/AccountContext";
 import { useCurrentUser } from "../contexts/AuthContext";
 import { isAdult, MINOR_NOTICE, REFUSED_NOTICE } from "../lib/age";
 import neuroconectaLogo from "../assets/logo";
-import { clearAuthTokens } from "../utils/deviceData";
+import { claimDevice, clearAuthTokens, GUEST } from "../utils/deviceData";
 
 const MESSAGES: Partial<Record<GateState, { title: string; text: string }>> = {
   loading: { title: "Conferindo sua conta", text: "Só um momento." },
@@ -54,6 +54,7 @@ export const AccountGate: React.FC<{
   const leaveDeleted = () => {
     clearAuthTokens(localStorage);
     localStorage.removeItem("neuroconecta_active_user_id");
+    claimDevice(localStorage, GUEST);
     window.location.replace("/");
   };
 

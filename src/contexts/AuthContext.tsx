@@ -6,7 +6,7 @@ import { auditService } from "../services/auditService";
 import { dataSyncService } from "../services/dataSyncService";
 import { handOffToOpener, readAuthCallback } from "../utils/authCallback";
 import { FREE_ROLES, localRole, normalizeRole } from "../lib/access";
-import { clearAuthTokens, purgeDeviceData } from "../utils/deviceData";
+import { claimDevice, clearAuthTokens, GUEST, purgeDeviceData } from "../utils/deviceData";
 import { LogoutDialog, type LogoutChoice } from "../components/LogoutDialog";
 
 export interface AuthContextType {
@@ -245,6 +245,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sync and hydrate user data on login/session restore
   const handleSession = useCallback(async (session: Session | null) => {
     if (session?.user) {
+      // Antes de qualquer tela ler o aparelho.
+      claimDevice(localStorage, session.user.id);
       const profile = await fetchOrCreateProfile(session.user);
       setUserProfile(profile);
       setUser(session.user);
@@ -336,6 +338,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (mounted) {
+        // A sessão venceu ou não respondeu: quem abrir agora não vê os registros de quem usava.
+        claimDevice(localStorage, GUEST);
         setUser(null);
         setUserProfile(defaultGuestProfile);
         setIsLoading(false);
@@ -387,6 +391,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInLocal = async (email: string, initialProfile: Partial<UserProfile> = {}) => {
     const cleanEmail = email.trim().toLowerCase();
     const userId = getOrCreateLocalId(cleanEmail);
+    claimDevice(localStorage, userId);
 
     let saved: Partial<UserProfile> | null = null;
     try {
@@ -661,6 +666,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearAuthTokens(localStorage);
     localStorage.removeItem("neuroconecta_active_user_id");
     if (choice === "erase") purgeDeviceData([localStorage, sessionStorage]);
+    else claimDevice(localStorage, GUEST);
     // Recarregar descarta também o que as telas mantinham em memória.
     window.location.replace("/");
     return true;

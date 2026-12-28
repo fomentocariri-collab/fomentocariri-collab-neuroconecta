@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { 
   FileText, 
   Printer, 
@@ -18,7 +18,7 @@ import {
   Compass,
   HeartHandshake
 } from "lucide-react";
-import { UserProfile, SavedTestResult, RoutineTask, FunctionalSupportPlan, PeiDraftVersion, PsychologyTherapeuticProcess } from "../types";
+import { AssistedUserSummary, UserProfile, SavedTestResult, RoutineTask, FunctionalSupportPlan, PeiDraftVersion, PsychologyTherapeuticProcess } from "../types";
 import { Lote1Api } from "../services/lote1Client";
 import { AcademicReviewModal } from "./AcademicReviewModal";
 import { generateFunctionalReportPdf } from "../utils/pdfGenerator";
@@ -26,6 +26,10 @@ import { normalizeRole, ROLE_INFO } from "../lib/access";
 import { useAccess } from "../contexts/AccessContext";
 import { PsychologyAllianceReportModal } from "./planner/PsychologyAllianceReportModal";
 import { smartPlannerService } from "../services/smartPlannerService";
+import { assistedPeopleService } from "../services/assistedPeopleService";
+import { UserSelectModal } from "./planner/UserSelectModal";
+import { useAccount } from "../contexts/AccountContext";
+import { notifyStaleRead } from "../utils/saveNotice";
 
 export interface PatientRecord {
   id: string;
@@ -61,7 +65,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
   const [psyProcessForReport, setPsyProcessForReport] = useState<PsychologyTherapeuticProcess | null>(null);
 
   // Patient database for reports (strictly provenance-based, no fake scores or defaulted support levels)
-  const [patients, setPatients] = useState<PatientRecord[]>(() => {
+  const [patients] = useState<PatientRecord[]>(() => {
     try {
       const stored = localStorage.getItem("neuroconecta_report_patients");
       if (stored) {
@@ -98,42 +102,37 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
 
   const [selectedPatId, setSelectedPatId] = useState<string>("__me__");
 
-  // Save patients list
-  useEffect(() => {
-    try {
-      localStorage.setItem("neuroconecta_report_patients", JSON.stringify(patients));
-    } catch (e) {
-      console.error(e);
-    }
-  }, [patients]);
-
-  // New Patient Form state
+  // Pessoas atendidas vêm do banco, que exige a autorização do responsável para menores.
+  const canRegister = can("atividade") || can("musicoterapia_clinica");
+  const { isDependent } = useAccount();
+  const [assisted, setAssisted] = useState<AssistedUserSummary[]>([]);
   const [showAddPatientModal, setShowAddPatientModal] = useState(false);
-  const [newPatName, setNewPatName] = useState("");
-  const [newPatPronouns, setNewPatPronouns] = useState("não informado");
-  const [newPatDiag, setNewPatDiag] = useState<PatientRecord["diagnosisStatus"]>("nao_informado");
-  const [newPatSupport, setNewPatSupport] = useState<PatientRecord["supportLevel"]>("nao_informado");
-  const [newPatCiptea, setNewPatCiptea] = useState("");
-  const [newPatFocus, setNewPatFocus] = useState("Autonomia & Rotina Visual");
-
-  const handleAddPatient = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPatName.trim()) return;
-    const newPat: PatientRecord = {
-      id: `pat-${Date.now()}`,
-      name: newPatName.trim(),
-      pronouns: newPatPronouns.trim() || "não informado",
-      diagnosisStatus: newPatDiag,
-      supportLevel: newPatSupport,
-      cipteaNumber: newPatCiptea.trim() || undefined,
-      focusArea: newPatFocus,
+  const loadAssisted = useCallback(async () => {
+    if (!canRegister || !userProfile.id) return;
+    try {
+      setAssisted(await assistedPeopleService.getAssistedPeopleByProfessional(userProfile.id));
+    } catch {
+      notifyStaleRead("Pessoas acompanhadas");
+    }
+  }, [canRegister, userProfile.id]);
+  useEffect(() => {
+    void loadAssisted();
+  }, [loadAssisted]);
+  const people = useMemo<PatientRecord[]>(() => {
+    const remote = assisted.map((p) => ({
+      id: p.id,
+      name: p.displayName,
+      pronouns: "não informado",
+      diagnosisStatus: "nao_informado" as const,
+      supportLevel: "nao_informado" as const,
+      birthDate: p.birthDate,
+      focusArea: "Acompanhamento Funcional",
       caregiverMode: true,
-    };
-    setPatients([...patients, newPat]);
-    setSelectedPatId(newPat.id);
-    setNewPatName("");
-    setShowAddPatientModal(false);
-  };
+    }));
+    const known = new Set(remote.map((p) => p.id));
+    // Registros antigos deste aparelho continuam na lista; conta de criança só emite o próprio relatório.
+    return isDependent ? [] : [...remote, ...patients.filter((p) => !known.has(p.id))];
+  }, [assisted, patients, isDependent]);
 
   // Loaded data
   const [testHistory, setTestHistory] = useState<SavedTestResult[]>([]);
@@ -213,7 +212,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
   const selectedTestUserName = isTestUser ? selectedPatId.replace("user:", "") : "";
 
   const selectedPatient = !isSelf && !isAll && !isTestUser
-    ? patients.find((p) => p.id === selectedPatId) || null
+    ? people.find((p) => p.id === selectedPatId) || null
     : null;
 
   const patientName = isAll
@@ -760,12 +759,12 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
             </div>
           </div>
 
-          <button
+          {canRegister && <button
             onClick={() => setShowAddPatientModal(true)}
             className="px-3.5 py-2 bg-violet-700 hover:bg-violet-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition self-start sm:self-auto"
           >
-            <Plus className="w-4 h-4" /> Cadastrar Novo Registro
-          </button>
+            <Plus className="w-4 h-4" /> Escolher ou Cadastrar Pessoa
+          </button>}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
@@ -798,9 +797,9 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
                 </optgroup>
               )}
 
-              {patients.length > 0 && (
+              {people.length > 0 && (
                 <optgroup label="📋 Pacientes / Registros Cadastrados">
-                  {patients.map((pat) => (
+                  {people.map((pat) => (
                     <option key={pat.id} value={pat.id}>
                       📋 {pat.name} — ({pat.pronouns}) {pat.cipteaNumber ? `[${pat.cipteaNumber}]` : ""}
                     </option>
@@ -866,114 +865,24 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
       </div>
       )}
 
-      {/* Modal: Cadastrar Novo Registro */}
-      {showAddPatientModal && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-violet-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-slate-100">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="font-bold text-base text-violet-300 flex items-center gap-2">
-                <Users className="w-5 h-5 text-violet-400" /> Cadastrar Pessoa Acompanhada
-              </h3>
-              <button onClick={() => setShowAddPatientModal(false)} className="text-slate-400 hover:text-white">✕</button>
-            </div>
-
-            <form onSubmit={handleAddPatient} className="space-y-3 text-xs">
-              <div className="space-y-1">
-                <label className="block font-semibold text-slate-300">Nome Completo</label>
-                <input
-                  type="text"
-                  required
-                  value={newPatName}
-                  onChange={(e) => setNewPatName(e.target.value)}
-                  placeholder="Ex: Gabriel Santos Silva"
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="block font-semibold text-slate-300">Pronomes</label>
-                  <input
-                    type="text"
-                    value={newPatPronouns}
-                    onChange={(e) => setNewPatPronouns(e.target.value)}
-                    placeholder="Ex: ele/dele ou não informado"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="block font-semibold text-slate-300">Nº CIPTEA / BPC (Opcional)</label>
-                  <input
-                    type="text"
-                    value={newPatCiptea}
-                    onChange={(e) => setNewPatCiptea(e.target.value)}
-                    placeholder="CIPTEA-CE 2026/001"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block font-semibold text-slate-300">Status do Diagnóstico Documentado</label>
-                <select
-                  value={newPatDiag}
-                  onChange={(e) => setNewPatDiag(e.target.value as any)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
-                >
-                  <option value="nao_informado">Não informado</option>
-                  <option value="laudo_formal">Laudo Médico Formal Prévio Declarado</option>
-                  <option value="investigacao">Em Avaliação Multiprofissional Prévia</option>
-                  <option value="autodiagnosticado">Autorrelato / Identificação Neurodivergente</option>
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block font-semibold text-slate-300">Nível de Suporte Registrado em Documento</label>
-                <select
-                  value={newPatSupport}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setNewPatSupport(val === "nao_informado" ? "nao_informado" : (parseInt(val) as any));
-                  }}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
-                >
-                  <option value="nao_informado">Não informado / Não documentado</option>
-                  <option value={1}>Nível 1 de Suporte (Apoio leve)</option>
-                  <option value={2}>Nível 2 de Suporte (Apoio substancial)</option>
-                  <option value={3}>Nível 3 de Suporte (Apoio muito substancial)</option>
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block font-semibold text-slate-300">Foco Funcional Principal</label>
-                <input
-                  type="text"
-                  value={newPatFocus}
-                  onChange={(e) => setNewPatFocus(e.target.value)}
-                  placeholder="Ex: Regulação Sensorial e Rotina Visual"
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowAddPatientModal(false)}
-                  className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-xl"
-                >
-                  Salvar Registro
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <UserSelectModal
+        isOpen={showAddPatientModal}
+        onClose={() => setShowAddPatientModal(false)}
+        assistedUsers={assisted}
+        selectedUserId={selectedPatId}
+        allowUnlinked={false}
+        onSelectUser={(person) => {
+          if (!person) return;
+          setAssisted((list) => (list.some((p) => p.id === person.id) ? list : [...list, person]));
+          setSelectedPatId(person.id);
+        }}
+        onAddNewUser={async (params) => {
+          const person = await assistedPeopleService.createAndLinkAssistedPerson(userProfile.id!, params);
+          setAssisted((list) => [...list, person]);
+          setSelectedPatId(person.id);
+        }}
+        isDark={isDark}
+      />
 
       {/* Period Selection Filters (Hidden on Print) */}
       <div className="no-print flex items-center justify-between border-b border-slate-800 pb-3">

@@ -39,6 +39,7 @@ export default function App() {
 
   const { 
     userProfile, 
+    canonicalUserId,
     isAuthenticated, 
     updateProfile, 
     signOut,
@@ -203,7 +204,8 @@ export default function App() {
           <RoleNotice />
 
           {/* Module View Content */}
-          <div className={isChatOpen ? "flex-1 min-h-80 flex flex-col" : "flex-1 p-3 sm:p-6"}>
+          {/* A chave remonta o módulo quando a conta muda: ele não carrega o que era de quem usava antes. */}
+          <div key={canonicalUserId ?? "guest"} className={isChatOpen ? "flex-1 min-h-80 flex flex-col" : "flex-1 p-3 sm:p-6"}>
             {!can(activeTab) ? (
               <div className="max-w-md mx-auto my-16 p-8 bg-slate-900 border border-slate-800 rounded-3xl text-center space-y-4 text-slate-300 shadow-xl">
                 <Lock className="w-8 h-8 mx-auto text-slate-400" />
@@ -233,7 +235,7 @@ export default function App() {
                 )}
                 {activeTab === "momento" && (
                   <MomentAssessment
-                    onNavigateToChat={handleNavigateToChat}
+                    onNavigateToChat={can("chat") ? handleNavigateToChat : undefined}
                     onNavigateToSounds={() => setActiveTab("musicoterapia")}
                     onNavigateToTab={(tab) => setActiveTab(tab as NavTab)}
                     isDark={userProfile.lowStimulationMode}
@@ -283,7 +285,7 @@ export default function App() {
                 {/* Avaliações & Métricas */}
                 {activeTab === "testes" && (
                   <TestCenter
-                    onNavigateToChat={handleNavigateToChat}
+                    onNavigateToChat={can("chat") ? handleNavigateToChat : undefined}
                     onNavigateToSounds={() => setActiveTab("musicoterapia")}
                     onNavigateToTab={(tab) => setActiveTab(tab as NavTab)}
                     userProfile={userProfile}

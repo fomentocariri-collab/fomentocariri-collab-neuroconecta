@@ -13,7 +13,7 @@ interface UserProfileModalProps {
 }
 
 /** Um arquivo de backup não pode trocar o servidor nem a conta aberta. */
-const NOT_IMPORTABLE = new Set(["neuroconecta_supabase_custom_config", "neuroconecta_active_user_id"]);
+const NOT_IMPORTABLE = new Set(["neuroconecta_supabase_custom_config", "neuroconecta_active_user_id", "neuroconecta_device_owner"]);
 
 /** O mesmo campo guarda o registro profissional ou, no perfil pessoal, a CIPTEA. */
 function registerFieldFor(profile: UserProfile): { label: string; placeholder: string } | null {

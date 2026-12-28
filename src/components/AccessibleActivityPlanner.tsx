@@ -154,18 +154,15 @@ export const AccessibleActivityPlanner: React.FC<AccessibleActivityPlannerProps>
         const plan = await smartPlannerService.getPsychopedagogyPlan(selectedUser.id, professionalId);
         setCurrentPsychopedagogyPlan(plan);
 
-        const proc = await smartPlannerService.getPsychologyProcess(selectedUser.id, professionalId);
-        setCurrentPsychologyProcess(proc);
+        setCurrentPsychologyProcess(canPsychology ? await smartPlannerService.getPsychologyProcess(selectedUser.id, professionalId) : null);
       } else {
         setApplicationRecords([]);
-        const genericPlan = await smartPlannerService.getPsychopedagogyPlan("generic", professionalId);
-        setCurrentPsychopedagogyPlan(genericPlan);
-        const genericProc = await smartPlannerService.getPsychologyProcess("generic", professionalId);
-        setCurrentPsychologyProcess(genericProc);
+        setCurrentPsychopedagogyPlan(null);
+        setCurrentPsychologyProcess(null);
       }
     } catch (e) {
       console.error("[AccessibleActivityPlanner] Erro ao carregar dados:", e);
-      if (selectedUser) notifyStaleRead("Planejador");
+      notifyStaleRead("Planejador");
     }
   };
 
@@ -352,20 +349,34 @@ export const AccessibleActivityPlanner: React.FC<AccessibleActivityPlannerProps>
 
   // Duplicar atividade
   const handleDuplicateActivity = async (act: PlannedActivity) => {
-    await smartPlannerService.duplicateActivity(act, selectedUser, professionalId);
-    loadData();
+    try {
+      await smartPlannerService.duplicateActivity(act, selectedUser, professionalId);
+      loadData();
+    } catch (e) {
+      notifyNotSaved("Cópia da atividade", e instanceof Error ? e.message : undefined);
+    }
   };
 
   // Arquivar atividade
   const handleArchiveActivity = async (id: string) => {
     if (window.confirm("Deseja realmente arquivar esta atividade?")) {
-      await smartPlannerService.archiveActivity(id, professionalId);
-      loadData();
+      try {
+        await smartPlannerService.archiveActivity(id, professionalId);
+        loadData();
+      } catch {
+        notifyNotSaved("Arquivamento da atividade");
+      }
     }
   };
 
   // Abrir Modal de Aplicação Real
   const handleOpenApplyModal = (act: PlannedActivity) => {
+    // A aplicação é a memória de uma pessoa: sem ela, não há onde gravar.
+    if (!act.assistedUserId && !selectedUser) {
+      notifyNotSaved("Aplicação", "Escolha primeiro com quem a atividade foi aplicada.");
+      setIsUserSelectModalOpen(true);
+      return;
+    }
     setActivityToApply(act);
     setIsAppModalOpen(true);
   };
@@ -1094,6 +1105,19 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
       {/* ========================================================================= */}
       {/* ABA 3: CICLO PSICOPEDAGÓGICO INTEGRADO                                   */}
       {/* ========================================================================= */}
+      {(activeTab === "psicopedagogia" || (canPsychology && activeTab === "psicologia")) && !selectedUser && (
+        <div className="p-8 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-4 text-slate-300">
+          <p className="text-sm">Este acompanhamento é de uma pessoa. Escolha quem você atende para abrir ou começar o registro.</p>
+          <button
+            type="button"
+            onClick={() => setIsUserSelectModalOpen(true)}
+            className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white text-sm font-bold rounded-xl transition"
+          >
+            Escolher pessoa
+          </button>
+        </div>
+      )}
+
       {activeTab === "psicopedagogia" && currentPsychopedagogyPlan && (
         <PsychopedagogyCycleView
           plan={currentPsychopedagogyPlan}
@@ -1247,13 +1271,14 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
           }}
           activity={activityToApply}
           onSaveApplication={async (data) => {
-            await smartPlannerService.recordApplication({
+            try {
+              await smartPlannerService.recordApplication({
               activityId: activityToApply.id,
               activityVersion: activityToApply.version,
               activityTitle: activityToApply.title,
               professionalUserId: professionalId,
               professionalName,
-              assistedUserId: activityToApply.assistedUserId || selectedUser?.id || "user-general",
+              assistedUserId: activityToApply.assistedUserId || selectedUser!.id,
               assistedUserName: activityToApply.assistedUserName || selectedUser?.displayName || "Aprendente",
               appliedDate: data.appliedDate,
               wasCompleted: data.wasCompleted,
@@ -1266,7 +1291,12 @@ AVISO ÉTICO: O professor não diagnostica nem medica. As adaptações são dire
               learnerFeedback: data.learnerFeedback,
               observations: data.observations,
               nextSteps: data.nextSteps,
-            }, professionalId);
+              }, professionalId);
+            } catch (e) {
+              // A janela continua aberta com o que foi preenchido.
+              notifyNotSaved("Aplicação", e instanceof Error ? e.message : undefined);
+              return;
+            }
 
             setIsAppModalOpen(false);
             setActivityToApply(null);

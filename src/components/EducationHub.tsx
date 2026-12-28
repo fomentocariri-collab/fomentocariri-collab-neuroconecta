@@ -5,9 +5,13 @@ import { calculateAge, getAgeCategory } from "../types";
 import { AccessibleActivityPlanner } from "./AccessibleActivityPlanner";
 import { FunctionalLearningProfile } from "./FunctionalLearningProfile";
 import { generateLibraryPdf } from "../utils/pdfGenerator";
+import { useAccess } from "../contexts/AccessContext";
 
 export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) => {
   const [activeTab, setActiveTab] = useState<"artigos" | "adaptar" | "perfil_funcional" | "mitos">("artigos");
+  const { can } = useAccess();
+  const canPlan = can("atividade");
+  const canProfile = can("aprendizagem");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("todos");
 
@@ -207,7 +211,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
           <span>Artigos & Diretrizes de Inclusão</span>
         </button>
 
-        <button
+        {canPlan && <button
           onClick={() => setActiveTab("adaptar")}
           className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition ${
             activeTab === "adaptar"
@@ -219,9 +223,9 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
         >
           <PenTool className="w-4 h-4 text-amber-300" />
           <span>Criar / Adaptar Atividade Acessível</span>
-        </button>
+        </button>}
 
-        <button
+        {canProfile && <button
           onClick={() => setActiveTab("perfil_funcional")}
           className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition ${
             activeTab === "perfil_funcional"
@@ -233,7 +237,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
         >
           <Brain className="w-4 h-4 text-indigo-300" />
           <span>Perfil Funcional de Aprendizagem & Apoio</span>
-        </button>
+        </button>}
 
         <button
           onClick={() => setActiveTab("mitos")}
@@ -269,12 +273,12 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
       </div>
 
       {/* ABA 2: CRIAR / ADAPTAR ATIVIDADE ACESSÍVEL (PROFESSOR) */}
-      {activeTab === "adaptar" && (
+      {canPlan && activeTab === "adaptar" && (
         <AccessibleActivityPlanner isDark={isDark} />
       )}
 
       {/* ABA: PERFIL FUNCIONAL DE APRENDIZAGEM & APOIO (ITEM 16 DO ADENDO) */}
-      {activeTab === "perfil_funcional" && (
+      {canProfile && activeTab === "perfil_funcional" && (
         <FunctionalLearningProfile
           studentName={selectedStudent?.name || "Estudante"}
           isDark={isDark}
@@ -285,7 +289,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
       {activeTab === "artigos" && (
         <div className="space-y-6 animate-fadeIn">
           {/* Pescar Aluno / Cadastro Geral para Acomodações Escolares e PEI */}
-          <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 ${
+          {canPlan && <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 ${
             isDark ? "bg-slate-900 border-slate-800 text-slate-100" : "bg-white border-slate-200 text-slate-900"
           }`}>
             <div className="flex items-center gap-3">
@@ -322,7 +326,7 @@ export const EducationHub: React.FC<{ isDark?: boolean }> = ({ isDark = true }) 
                 )}
               </select>
             </div>
-          </div>
+          </div>}
 
           {/* Category Tabs */}
           <div className="flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">

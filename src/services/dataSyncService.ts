@@ -1,9 +1,7 @@
 import { supabase } from "../lib/supabase";
 import { auditService } from "./auditService";
+import { assistedPeopleService } from "./assistedPeopleService";
 import { SavedTestResult, RoutineTask, MoodLogEntry } from "../types";
-
-/** Conta que primeiro sincronizou os registros guardados neste aparelho. */
-const DEVICE_OWNER_KEY = "neuroconecta_device_owner";
 
 export interface SyncStatus {
   lastSyncTime: string | null;
@@ -27,14 +25,6 @@ export const dataSyncService = {
       // Already migrated for this user, do not duplicate
       return 0;
     }
-
-    // Registros deixados por outra conta neste aparelho não podem entrar nesta.
-    const owner = localStorage.getItem(DEVICE_OWNER_KEY);
-    if (owner && owner !== authUserId) {
-      console.warn("Migração ignorada: os registros locais pertencem a outra conta.");
-      return 0;
-    }
-    localStorage.setItem(DEVICE_OWNER_KEY, authUserId);
 
     let migratedTotal = 0;
     let failed = false;
@@ -90,6 +80,11 @@ export const dataSyncService = {
               duration_minutes: tk.estimatedMinutes || tk.duration_minutes || 15,
               icon: tk.iconName || tk.icon || "CheckCircle2",
               completed: !!tk.completed,
+              time_slot: tk.timeSlot || tk.urgency || "manha",
+              estimated_minutes: tk.estimatedMinutes || tk.duration_minutes || 15,
+              reminder_time: tk.reminderTime || tk.target_time || null,
+              image_url: tk.imageUrl || null,
+              steps: tk.steps || [],
               urgency: tk.timeSlot || tk.urgency || null,
               energy_level: tk.energyLevel || null,
               source: "legacy_local_import",
@@ -198,47 +193,7 @@ export const dataSyncService = {
         console.warn("Aviso migração agenda_events:", e);
       }
 
-      // 6. Migrate Global Patients / Cadastros Locais
-      try {
-        const rawPatients = localStorage.getItem("neuroconecta_global_patients");
-        if (rawPatients) {
-          const patients: any[] = JSON.parse(rawPatients);
-          if (Array.isArray(patients) && patients.length > 0) {
-            for (const p of patients) {
-              if (p.name) {
-                const personPayload = {
-                  id: p.id || `pat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                  full_name: p.name,
-                  preferred_name: p.preferredName || p.name.split(" ")[0],
-                  birth_date: p.birthDate || null,
-                  registration_number: p.cpf || p.ciptea || p.registrationNumber || null,
-                  support_level: p.supportLevel || null,
-                  created_by: authUserId,
-                  created_at: new Date().toISOString(),
-                  updated_at: new Date().toISOString(),
-                };
-                const { error: pErr } = await supabase.from("assisted_people").upsert(personPayload, { onConflict: "id" });
-                if (pErr) failed = true;
-                else {
-                  migratedTotal += 1;
-                  // Ensure link to this user
-                  const { error: linkErr } = await supabase.from("professional_assisted_links").upsert({
-                    professional_user_id: authUserId,
-                    assisted_user_id: personPayload.id,
-                    relationship_type: p.role || "paciente",
-                    status: "active",
-                    created_at: new Date().toISOString(),
-                  }, { onConflict: "professional_user_id,assisted_user_id" });
-                  if (linkErr) failed = true;
-                }
-              }
-            }
-          }
-        }
-      } catch (e) {
-        failed = true;
-        console.warn("Aviso migração assisted_people:", e);
-      }
+      // Pessoas cadastradas só no aparelho não sobem: não há registro da autorização do responsável.
 
       // Com falha, tenta de novo no próximo login: os registros ainda só existem aqui.
       if (!failed) localStorage.setItem(migrationKey, "completed");
@@ -303,11 +258,13 @@ export const dataSyncService = {
           id: row.id,
           title: row.title,
           category: row.category as any,
-          timeSlot: (row.urgency as any) || "manha",
+          timeSlot: (row.time_slot || row.urgency || "manha") as any,
           completed: !!row.completed,
-          estimatedMinutes: row.duration_minutes || 15,
+          estimatedMinutes: row.estimated_minutes || row.duration_minutes || 15,
           iconName: row.icon || "CheckCircle2",
-          reminderTime: row.target_time,
+          reminderTime: row.reminder_time || row.target_time,
+          imageUrl: row.image_url || undefined,
+          steps: row.steps || [],
         }));
         localStorage.setItem("neuroconecta_routine_tasks", JSON.stringify(localFormat));
       }
@@ -370,45 +327,13 @@ export const dataSyncService = {
         localStorage.setItem("neuroconecta_caregiver_logs", JSON.stringify(localFormat));
       }
 
-      // 6. Fetch Assisted People (Pacientes e Cadastros Globais)
-      const { data: links, error: errLinks } = await supabase
-        .from("professional_assisted_links")
-        .select("assisted_user_id, relationship_type")
-        .eq("professional_user_id", authUserId);
-
-      if (!errLinks && links && links.length > 0) {
-        const assistedIds = links.map(l => l.assisted_user_id);
-        const { data: people, error: errPeople } = await supabase
-          .from("assisted_people")
-          .select("*")
-          .in("id", assistedIds);
-
-        if (!errPeople && people && people.length > 0) {
-          const currentGlobal: any[] = (() => {
-            try {
-              return JSON.parse(localStorage.getItem("neuroconecta_global_patients") || "[]");
-            } catch {
-              return [];
-            }
-          })();
-
-          const mergedMap = new Map<string, any>();
-          currentGlobal.forEach(p => mergedMap.set(p.id, p));
-
-          people.forEach((p: any) => {
-            mergedMap.set(p.id, {
-              id: p.id,
-              name: p.full_name,
-              preferredName: p.preferred_name,
-              birthDate: p.birth_date,
-              cpf: p.registration_number,
-              supportLevel: p.support_level,
-              role: links.find(l => l.assisted_user_id === p.id)?.relationship_type || "paciente",
-            });
-          });
-
-          localStorage.setItem("neuroconecta_global_patients", JSON.stringify(Array.from(mergedMap.values())));
-        }
+      // 6. Fetch Assisted People
+      const people = await assistedPeopleService.getAssistedPeopleByProfessional(authUserId);
+      if (people.length > 0) {
+        const remote = people.map((p) => ({ id: p.id, name: p.displayName, preferredName: p.preferredName, birthDate: p.birthDate, role: p.relationshipType }));
+        const known = new Set(remote.map((p) => p.id));
+        const local: any[] = JSON.parse(localStorage.getItem("neuroconecta_global_patients") || "[]");
+        localStorage.setItem("neuroconecta_global_patients", JSON.stringify([...remote, ...local.filter((p) => !known.has(p.id))]));
       }
     } catch (err) {
       console.warn("Aviso ao puxar dados remotos do usuário:", err);

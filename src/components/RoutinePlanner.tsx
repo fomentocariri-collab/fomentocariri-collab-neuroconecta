@@ -95,12 +95,13 @@ export const RoutinePlanner: React.FC<{ isDark?: boolean }> = ({ isDark = true }
         setTasks(
           data.map((row: any) => ({
             id: row.id,
-            timeSlot: row.time_slot,
+            // Registros vindos de uma versão antiga guardam o período em urgency.
+            timeSlot: row.time_slot || row.urgency || "manha",
             title: row.title,
             category: row.category,
             completed: !!row.completed,
-            estimatedMinutes: row.estimated_minutes || 15,
-            reminderTime: row.reminder_time,
+            estimatedMinutes: row.estimated_minutes || row.duration_minutes || 15,
+            reminderTime: row.reminder_time || row.target_time,
             imageUrl: row.image_url,
             steps: row.steps || [],
           }))

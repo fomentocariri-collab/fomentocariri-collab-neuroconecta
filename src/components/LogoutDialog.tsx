@@ -23,7 +23,7 @@ export const LogoutDialog: React.FC<LogoutDialogProps> = ({ isLocalAccount, onCh
       <p id="logout-desc" className="text-sm text-slate-300 leading-relaxed">
         {isLocalAccount
           ? "Sua conta existe só neste aparelho. Se apagar, os registros não poderão ser recuperados. Faça um backup no seu perfil antes, se quiser guardá-los."
-          : "Apagar remove deste aparelho os registros de todas as contas. O que já foi sincronizado continua na sua conta; o que ficou só aqui será perdido."}
+          : "Apagar remove deste aparelho os registros de todas as contas. O que já foi sincronizado continua na sua conta; o que ficou só aqui será perdido. Se guardar, eles ficam escondidos no app até você entrar de novo; em aparelho de uso coletivo, prefira apagar."}
       </p>
       <div className="flex flex-col gap-2">
         <button
@@ -36,7 +36,7 @@ export const LogoutDialog: React.FC<LogoutDialogProps> = ({ isLocalAccount, onCh
           onClick={() => onChoose("keep")}
           className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm font-semibold"
         >
-          Só eu uso: sair e manter os dados
+          Sair e guardar os dados para quando eu voltar
         </button>
         <button
           autoFocus

@@ -16,6 +16,7 @@
       rode este outra vez. Publique o app logo depois, porque as contas ficam fechadas até a pessoa informar a data de nascimento.
    10. `supabase/migrations/20261229010000_perfil_escolhido_uma_vez.sql`. Não precisa ser repetido.
    11. `supabase/migrations/20261229020000_recusa_por_idade.sql`. Se rodar o item 9 de novo, rode este outra vez.
+   12. `supabase/migrations/20261229040000_colunas_e_planejador.sql`. Rode antes de publicar a versão do app que a usa e outra vez se repetir os itens 1 a 3.
 3. Em **Settings > API Keys**, separe a chave pública (publishable) e a secreta (secret).
 
 ## 2. Configuração pública
