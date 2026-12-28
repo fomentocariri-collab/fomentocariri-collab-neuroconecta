@@ -1,6 +1,3 @@
-import { randomBytes } from "node:crypto";
-import type { Request, Response } from "express";
-
 const STYLE = `
 body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:#090d16;color:#f1f5f9;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:1.25rem;box-sizing:border-box}
 .card{background:#0f172a;border:1px solid #1e293b;border-radius:1.25rem;padding:2.25rem 2rem;max-width:440px;width:100%;text-align:center}
@@ -11,14 +8,9 @@ p{font-size:.875rem;color:#94a3b8;margin:0;line-height:1.5}`;
  * Retorno do login Google. A janela do app e esta página têm a mesma origem
  * (redirectTo = location.origin + /auth/callback), então a mensagem só vai para ela.
  */
-export function authCallbackPage(_req: Request, res: Response) {
-  const nonce = randomBytes(16).toString("base64");
-  res.set({
-    "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`,
-    "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-store",
-  });
-  res.type("html").send(`<!DOCTYPE html>
+export function authCallbackPage(): Response {
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  const html = `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>NeuroConecta — Autenticação Google</title><style nonce="${nonce}">${STYLE}</style></head>
 <body><div class="card"><h2 id="title">Conectando ao NeuroConecta...</h2>
@@ -40,5 +32,14 @@ export function authCallbackPage(_req: Request, res: Response) {
     location.replace("/?code=" + encodeURIComponent(code));
   }
 })();
-</script></body></html>`);
+</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }

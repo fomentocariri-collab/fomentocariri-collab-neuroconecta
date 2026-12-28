@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import type { AddressInfo } from "node:net";
-import os from "node:os";
-import path from "node:path";
-import { after, before, test } from "node:test";
-import express from "express";
-import { AuthUnavailableError, requireAuth, type Actor } from "../server/auth";
-import { authCallbackPage } from "../server/authCallback";
-import { chatBody } from "../server/chat";
-
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nc-lote1-"));
-process.env.LOTE1_STORAGE_DIR = dir;
+import { beforeEach, mock, test } from "node:test";
+import type { Actor } from "../worker/auth";
+import type { Env } from "../worker/env";
+import { handleRequest, type Dependencies } from "../worker/index";
+import { DuplicateError, subjectKey, type AuditEvent, type RecordStore } from "../worker/records";
 
 const actor = (id: string, declaredRole = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, declaredRole });
 const people: Record<string, Actor> = {
@@ -19,34 +12,66 @@ const people: Record<string, Actor> = {
   intruso: actor("intruso", "cuidador_educador"),
 };
 
-let base = "";
-let close = () => {};
-before(async () => {
-  const { lote1Router } = await import("../server/lote1Routes");
-  const app = express();
-  app.use(express.json());
-  app.get("/auth/callback", authCallbackPage);
-  const verify = async (t: string) => {
-    if (t === "fora-do-ar") throw new AuthUnavailableError("rede");
-    return people[t] ?? null;
-  };
-  app.use("/api", requireAuth(verify), lote1Router());
-  const server = app.listen(0);
-  await new Promise((r) => server.once("listening", r));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  close = () => server.close();
-});
-after(() => {
-  close();
-  fs.rmSync(dir, { recursive: true });
+let rows: { kind: string; id: string; subjectId: string; data: any }[] = [];
+let auditLog: AuditEvent[] = [];
+let auditDown = false;
+beforeEach(() => {
+  rows = [];
+  auditLog = [];
+  auditDown = false;
 });
 
-async function call(who: string | null, method: string, url: string, body?: unknown, extra: Record<string, string> = {}) {
-  const res = await fetch(base + url, {
+/** Mesmo contrato do banco: ver worker/records.ts e a migração registros_servidor.sql. */
+const memory: RecordStore = {
+  async get(kind, id) {
+    return structuredClone(rows.find((r) => r.kind === kind && r.id === id)?.data ?? null);
+  },
+  async list(kind, subjectIds) {
+    const keys = subjectIds.map(subjectKey);
+    return structuredClone(rows.filter((r) => r.kind === kind && keys.includes(r.subjectId)).map((r) => r.data)).reverse();
+  },
+  async insert(kind, id, subjectId, data) {
+    if (rows.some((r) => r.kind === kind && r.id === id)) throw new DuplicateError();
+    rows.push({ kind, id, subjectId: subjectKey(subjectId), data: structuredClone(data) });
+  },
+  async put(kind, id, subjectId, data) {
+    rows = rows.filter((r) => !(r.kind === kind && r.id === id));
+    rows.push({ kind, id, subjectId: subjectKey(subjectId), data: structuredClone(data) });
+  },
+  async remove(kind, id) {
+    rows = rows.filter((r) => !(r.kind === kind && r.id === id));
+  },
+  async audit(event) {
+    if (auditDown) throw new Error("auditoria fora do ar");
+    auditLog.push(event);
+  },
+};
+
+const deps: Dependencies = {
+  records: () => memory,
+  verifier: () => async (t) => {
+    if (t === "fora-do-ar") throw new Error("rede");
+    return people[t] ?? null;
+  },
+};
+
+const send = (url: string, init?: RequestInit, env: Env = {}) =>
+  handleRequest(new Request(`https://app.test${url}`, init), env, deps);
+
+async function call(
+  who: string | null,
+  method: string,
+  url: string,
+  body?: unknown,
+  extra: Record<string, string> = {},
+  env: Env = {}
+) {
+  const init = {
     method,
     headers: { "Content-Type": "application/json", ...(who ? { Authorization: `Bearer ${who}` } : {}), ...extra },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  };
+  const res = await send(url, init, env);
   return { status: res.status, body: (await res.json()) as any };
 }
 
@@ -104,12 +129,9 @@ test("diário: cada tipo só abre para a concessão correspondente, feita para a
 });
 
 test("concessão antiga sem destinatário não abre nada", async () => {
-  const file = path.join(dir, "share_grants.json");
-  const saved = fs.readFileSync(file, "utf-8");
   const legacy = { id: "velha", subjectId: "ana@x.com", resourceType: "diario_pessoal", status: "active", permission: "VIEW" };
-  fs.writeFileSync(file, JSON.stringify([legacy]));
+  await memory.insert("share_grant", "velha", "ana@x.com", legacy);
   assert.equal((await call("escola", "GET", diary)).status, 403);
-  fs.writeFileSync(file, saved);
 });
 
 test("ninguém concede acesso aos dados de outra pessoa nem lê ou altera os demais recursos dela", async () => {
@@ -119,6 +141,7 @@ test("ninguém concede acesso aos dados de outra pessoa nem lê ou altera os dem
   assert.equal((await call("intruso", "GET", diary)).status, 403);
 
   const plan = (await call("ana", "GET", "/api/functional-plan/ana@x.com")).body.plan;
+  await call("ana", "POST", "/api/diary/entries", { date: "28/12", notes: "x" });
   const id = (await call("ana", "GET", diary)).body.entries[0].id;
   const denied: [string, string, unknown?][] = [
     ["GET", "/api/share-grants?subjectId=ana@x.com"],
@@ -135,31 +158,70 @@ test("ninguém concede acesso aos dados de outra pessoa nem lê ou altera os dem
   assert.equal((await call("ana", "PUT", "/api/functional-plan/ana@x.com", plan)).status, 200);
 });
 
-test("entrada inválida é recusada e arquivo corrompido não é sobrescrito", async () => {
+test("entrada inválida é recusada", async () => {
   assert.equal((await call("ana", "POST", "/api/share-grants", { grantedToName: "x" })).status, 400);
-  const file = path.join(dir, "sensory_records.json");
-  fs.writeFileSync(file, "{quebrado");
-  const rec = { date: "28/12", time: "10:00", energyLevel: 3, sensoryOverloadLevel: 2 };
-  assert.equal((await call("ana", "POST", "/api/sensory/records", rec)).status, 500);
-  assert.equal(fs.readFileSync(file, "utf-8"), "{quebrado");
+  assert.equal((await send("/api/diary/entries", { method: "POST", headers: { Authorization: "Bearer ana" }, body: "{" })).status, 400);
+  assert.equal((await call("ana", "POST", "/api/diary/entries", { date: "x", notes: "a".repeat(600_000) })).status, 413);
+  assert.equal((await call("ana", "GET", "/api/functional-plan/%E0%A4%A")).status, 400);
+  assert.equal((await call("ana", "GET", "/api/nao-existe")).status, 404);
+  assert.equal(rows.length, 0);
 });
 
-test("auditoria registra a conta verificada", () => {
-  const lines = fs.readFileSync(path.join(dir, "audit_log.jsonl"), "utf-8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.ok(lines.some((l) => l.actorId === "escola" && l.action === "READ_DIARY_ENTRIES"));
+test("sem auditoria, nada é lido nem gravado", async () => {
+  auditDown = true;
+  assert.equal((await call("ana", "GET", diary)).status, 500);
+  assert.equal((await call("ana", "POST", "/api/diary/entries", { date: "28/12" })).status, 500);
+  assert.equal(rows.length, 0);
 });
 
-test("chat descarta nome e diagnóstico e limita o histórico", () => {
-  const parsed = chatBody.parse({
-    messages: Array.from({ length: 50 }, () => ({ role: "user", content: "oi" })),
-    userContext: { preferredName: "Ana", diagnosisStatus: "laudo_formal" },
+test("auditoria registra a conta verificada", async () => {
+  await call("ana", "POST", "/api/share-grants", grantTo("escola@x.com", "rotina_escolar"));
+  await call("escola", "GET", diary);
+  assert.ok(auditLog.some((l) => l.actor_id === "escola" && l.action === "READ_DIARY_ENTRIES" && l.subject_id === "ana@x.com"));
+});
+
+test("id repetido não sobrescreve o registro de outra pessoa", async () => {
+  await call("ana", "POST", "/api/diary/entries", { id: "e1", date: "28/12", notes: "da ana" });
+  const other = await call("intruso", "POST", "/api/diary/entries", { id: "e1", date: "28/12", notes: "outro" });
+  assert.equal(other.status, 201);
+  assert.notEqual(other.body.entry.id, "e1");
+  assert.equal((await call("ana", "GET", diary)).body.entries[0].notes, "da ana");
+});
+
+test("chat exige login, respeita o limite e não envia nome nem diagnóstico ao Gemini", async () => {
+  const body = {
+    messages: Array.from({ length: 50 }, (_, i) => ({ role: "user", content: `mensagem ${i}` })),
+    userContext: { preferredName: "Fulana", diagnosisStatus: "laudo_formal" },
+  };
+  assert.equal((await call(null, "POST", "/api/chat", body)).status, 401);
+
+  const env: Env = { GEMINI_API_KEY: "chave" };
+  const sent: string[] = [];
+  const fake = mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    sent.push(`${url} ${init.body}`);
+    if (sent.length === 1) return new Response("{}", { status: 503 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: "pensando", thought: true }, { text: "Olá!" }] } }] });
   });
-  assert.equal(parsed.messages.length, 20);
-  assert.ok(!("userContext" in parsed));
+  const ok = await call("ana", "POST", "/api/chat", body, {}, env);
+  fake.mock.restore();
+  assert.deepEqual(ok.body, { reply: "Olá!" });
+  assert.equal(sent.length, 2);
+  assert.doesNotMatch(sent.join(), /Fulana|laudo_formal|chave|mensagem 29\b/);
+  assert.match(sent[1], /mensagem 30\b/);
+
+  const limited: Env = { CHAT_LIMITER: { limit: async () => ({ success: false }) } };
+  assert.equal((await call("ana", "POST", "/api/chat", body, {}, limited)).status, 429);
+  assert.match((await call("ana", "POST", "/api/chat", body)).body.reply, /NeuroConecta/);
+});
+
+test("sem Supabase configurado, a API responde 503 e o diagnóstico avisa", async () => {
+  const init = { headers: { Authorization: "Bearer x" } };
+  assert.equal((await handleRequest(new Request("https://app.test/api/diary/entries", init), {})).status, 503);
+  assert.equal((await call(null, "GET", "/api/auth/check-google-provider")).body.enabled, false);
 });
 
 test("página de callback só envia o código para a própria origem", async () => {
-  const res = await fetch(base + "/auth/callback?code=abc");
+  const res = await send("/auth/callback?code=abc");
   const html = await res.text();
   assert.match(html, /postMessage\(\{[^}]+\}, location\.origin\)/);
   assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'none'/);

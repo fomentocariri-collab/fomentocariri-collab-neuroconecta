@@ -69,3 +69,32 @@ SELECT pg_temp.eq((SELECT count(*) FROM psychology_processes), 0::bigint, 'acess
 SELECT pg_temp.denied($$UPDATE professional_assisted_links SET status = 'ACTIVE'$$, 'reativar vínculo revogado');
 RESET ROLE;
 \endif
+
+-- Registros do servidor: fechados para o navegador, auditoria só de acréscimo.
+SET ROLE service_role;
+INSERT INTO server_records (kind, id, subject_id, data) VALUES ('pei_version', 'p1', 'ana@x.com', '{"version":1}');
+INSERT INTO server_audit (actor_id, action, resource, subject_id, context) VALUES ('a', 'READ', 'x', 'ana@x.com', 'x');
+SELECT pg_temp.denied('UPDATE server_audit SET action = action', 'alterar a auditoria');
+SELECT pg_temp.denied('DELETE FROM server_audit', 'apagar a auditoria');
+DO $$ BEGIN
+  INSERT INTO server_records (kind, id, subject_id, data) VALUES ('pei_version', 'p2', 'ana@x.com', '{"version":1}');
+  RAISE EXCEPTION 'FALHOU: versão de PEI repetida';
+EXCEPTION WHEN unique_violation THEN NULL; END $$;
+RESET ROLE;
+SET ROLE authenticated;
+SELECT pg_temp.login(:ana);
+SELECT pg_temp.denied('SELECT * FROM server_records', 'ler registros do servidor pelo navegador');
+SELECT pg_temp.denied('SELECT * FROM server_audit', 'ler a auditoria do servidor pelo navegador');
+RESET ROLE;
+SET ROLE anon;
+SELECT pg_temp.denied('SELECT * FROM server_records', 'ler registros do servidor sem login');
+RESET ROLE;
+
+-- Sem login, nenhuma tabela do app é acessível; a auditoria do app só recebe acréscimos.
+SET ROLE anon;
+SELECT pg_temp.denied('SELECT * FROM profiles', 'ler perfis sem login');
+SELECT pg_temp.denied('SELECT * FROM mood_logs', 'ler humor sem login');
+RESET ROLE;
+SET ROLE authenticated;
+SELECT pg_temp.denied('DELETE FROM audit_events', 'apagar a auditoria do app');
+RESET ROLE;

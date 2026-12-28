@@ -1,0 +1,53 @@
+# Publicar o NeuroConecta no Cloudflare
+
+Mesma estrutura do Xilomaps: um Worker (`worker/index.ts`) atende `/api/*` e serve o site compilado em `dist`.
+A diferença é o banco: aqui é Supabase, não Firebase. Por isso não há KV de sessões, que ficam no Supabase.
+
+## 1. Supabase
+
+1. No [painel](https://supabase.com/dashboard), restaure o projeto ou crie um novo.
+2. No **SQL Editor**, rode os arquivos nesta ordem. Os três primeiros só em projeto novo:
+   1. `supabase_schema_nca1.sql`
+   2. `supabase_schema_nc_hotfix04b2.sql`
+   3. `supabase_schema_ncmt1.sql`
+   4. `supabase/migrations/20261228120000_seguranca.sql`
+   5. `supabase/migrations/20261228160000_registros_servidor.sql`
+   6. `supabase/migrations/20261228170000_permissoes_api.sql`
+3. Em **Settings > API Keys**, separe a chave pública (publishable) e a secreta (secret).
+
+## 2. Configuração pública
+
+O `wrangler.jsonc` já aponta para o projeto `neuroconecta-br` (São Paulo). Se trocar de projeto ou de chave, altere no primeiro `vars`:
+
+- `SUPABASE_URL`: `https://xxxx.supabase.co`, sem barra no fim.
+- `SUPABASE_ANON_KEY`: a chave **pública**.
+
+A chave secreta nunca entra neste arquivo nem no GitHub. Sem esses valores, o build de produção para com um aviso.
+
+## 3. Cloudflare
+
+1. Em [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages), **Create application > GitHub**, e escolha o repositório.
+2. Nome do projeto: `neuroconecta` (precisa ser igual ao do `wrangler.jsonc`).
+3. Build command: `npm run build:cloudflare`. Deploy command: `npx wrangler deploy`.
+4. Depois do primeiro deploy, em **Settings > Variables and Secrets**, adicione como **Secret**:
+   - `SUPABASE_SERVICE_ROLE_KEY`: a chave secreta do Supabase.
+   - `GEMINI_API_KEY`: opcional. Sem ela, o chat usa as respostas prontas.
+
+A partir daí, cada envio ao branch `main` publica sozinho.
+
+## 4. Login Google
+
+No Supabase, em **Authentication > URL Configuration**, coloque o endereço do site em Site URL e
+`https://ENDERECO-DO-SITE/auth/callback` em Redirect URLs. O provedor Google é ativado em **Authentication > Providers**.
+
+## 5. Conferir
+
+- `https://ENDERECO-DO-SITE/api/health` responde `"ok":true`.
+- Entre com uma conta de teste, salve um registro no diário e recarregue a página.
+
+## Desenvolvimento
+
+- `npm run dev`: site e API em http://localhost:3000, lendo o `.env`.
+- `npm test`: testes da API. `npm run test:rls`: testes das regras do banco (precisa do PostgreSQL instalado).
+- Os branches que não são o `main` geram previews sem banco. Para testar com login, preencha `previews.vars`
+  com um projeto Supabase só de testes, nunca com o de produção.

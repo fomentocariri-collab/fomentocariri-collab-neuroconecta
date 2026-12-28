@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import securityMigration from "../../supabase/migrations/20261228120000_seguranca.sql?raw";
+import serverRecordsMigration from "../../supabase/migrations/20261228160000_registros_servidor.sql?raw";
+import apiGrantsMigration from "../../supabase/migrations/20261228170000_permissoes_api.sql?raw";
 
 export interface SupabaseConfig {
   url: string;
@@ -58,14 +60,14 @@ export function getSupabaseConfig(): SupabaseConfig {
   const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
   const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
 
-  let defaultUrl = envUrl || "https://gbjanxdyllxpsydsubcx.supabase.co";
+  let defaultUrl = envUrl || "https://noxrjjhjtlqfrkzjugqm.supabase.co";
   if (!defaultUrl.startsWith("http://") && !defaultUrl.startsWith("https://")) {
     defaultUrl = `https://${defaultUrl}.supabase.co`;
   }
 
   return {
     url: defaultUrl,
-    anonKey: envKey || "sb_publishable_3YXxIUQtChenhRgqMlr0Xw_W8DgQ2da",
+    anonKey: envKey || "sb_publishable_zecsmgVpCjhLI_tix-4dRg_3kNZG_WS",
     isCustom: false,
   };
 }
@@ -121,7 +123,7 @@ function safeCreateSupabaseClient(config: SupabaseConfig): SupabaseClient {
     });
   } catch (err) {
     console.error("Falha ao inicializar cliente Supabase com config personalizada, acionando fallback seguro:", err);
-    return createClient("https://gbjanxdyllxpsydsubcx.supabase.co", "sb_publishable_3YXxIUQtChenhRgqMlr0Xw_W8DgQ2da", {
+    return createClient("https://noxrjjhjtlqfrkzjugqm.supabase.co", "sb_publishable_zecsmgVpCjhLI_tix-4dRg_3kNZG_WS", {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
@@ -529,4 +531,4 @@ WITH CHECK (
 `;
 
 /** Esquema base seguido da migração de segurança, para que copiar o script nunca reabra as falhas. */
-export const SUPABASE_SQL_SCHEMA = `${BASE_SQL_SCHEMA}\n${securityMigration}`;
+export const SUPABASE_SQL_SCHEMA = `${BASE_SQL_SCHEMA}\n${securityMigration}\n${serverRecordsMigration}\n${apiGrantsMigration}`;
