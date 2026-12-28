@@ -1,3 +1,4 @@
+import { supabase } from "../lib/supabase";
 import {
   ShareGrant,
   ExtendedMoodLogEntry,
@@ -8,14 +9,23 @@ import {
   UserProfile,
 } from "../types";
 
-function getHeaders(userProfile: UserProfile): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    "x-actor-id": userProfile.email || "user-local",
-    "x-actor-name": userProfile.preferredName || "Usuário",
-    "x-actor-role": userProfile.userRole || (userProfile.isSuperAdmin ? "superadmin" : "pcd"),
-    "x-actor-professional-role": userProfile.professionalRoleType || "",
-  };
+/** A identidade vai no token; o servidor ignora qualquer id ou papel declarado pelo navegador. */
+export async function authHeaders(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
+/** Com sessão no servidor, permissão só muda se ele confirmar: fingir sucesso deixaria o acesso aberto. */
+async function confirmOnServer(path: string, init: RequestInit): Promise<Response | null> {
+  const headers = await authHeaders();
+  if (!headers.Authorization) return null; // conta local: não há acesso remoto a mudar
+  const res = await fetch(path, { ...init, headers });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || "O servidor não confirmou a alteração.");
+  }
+  return res;
 }
 
 export const Lote1Api = {
@@ -23,7 +33,7 @@ export const Lote1Api = {
   async getShareGrants(subjectId: string, profile: UserProfile): Promise<ShareGrant[]> {
     try {
       const res = await fetch(`/api/share-grants?subjectId=${encodeURIComponent(subjectId)}`, {
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -41,19 +51,8 @@ export const Lote1Api = {
     grant: Omit<ShareGrant, "id" | "status" | "createdAt" | "updatedAt">,
     profile: UserProfile
   ): Promise<ShareGrant> {
-    try {
-      const res = await fetch("/api/share-grants", {
-        method: "POST",
-        headers: getHeaders(profile),
-        body: JSON.stringify(grant),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.grant;
-      }
-    } catch (e) {
-      console.warn("Fallback ao criar share grant:", e);
-    }
+    const res = await confirmOnServer("/api/share-grants", { method: "POST", body: JSON.stringify(grant) });
+    if (res) return (await res.json()).grant;
     // Fallback local
     const fallback: ShareGrant = {
       ...grant,
@@ -69,15 +68,7 @@ export const Lote1Api = {
   },
 
   async revokeShareGrant(grantId: string, subjectId: string, profile: UserProfile): Promise<boolean> {
-    try {
-      const res = await fetch(`/api/share-grants/${grantId}/revoke`, {
-        method: "PATCH",
-        headers: getHeaders(profile),
-      });
-      if (res.ok) return true;
-    } catch (e) {
-      console.warn("Fallback ao revogar grant:", e);
-    }
+    if (await confirmOnServer(`/api/share-grants/${encodeURIComponent(grantId)}/revoke`, { method: "PATCH" })) return true;
     const cached = await this.getShareGrants(subjectId, profile);
     const updated = cached.map((g) => (g.id === grantId ? { ...g, status: "revoked" as const } : g));
     localStorage.setItem(`neuroconecta_grants_${subjectId}`, JSON.stringify(updated));
@@ -91,7 +82,7 @@ export const Lote1Api = {
   ): Promise<{ entries: ExtendedMoodLogEntry[]; deniedPersonalEntriesCount: number }> {
     try {
       const res = await fetch(`/api/diary/entries?subjectId=${encodeURIComponent(subjectId)}`, {
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -133,7 +124,7 @@ export const Lote1Api = {
     try {
       const res = await fetch("/api/diary/entries", {
         method: "POST",
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
         body: JSON.stringify(entry),
       });
       if (res.ok) {
@@ -162,15 +153,7 @@ export const Lote1Api = {
   },
 
   async deleteDiaryEntry(id: string, subjectId: string, profile: UserProfile): Promise<boolean> {
-    try {
-      const res = await fetch(`/api/diary/entries/${id}`, {
-        method: "DELETE",
-        headers: getHeaders(profile),
-      });
-      if (res.ok) return true;
-    } catch (e) {
-      console.warn("Fallback ao deletar entry:", e);
-    }
+    if (await confirmOnServer(`/api/diary/entries/${encodeURIComponent(id)}`, { method: "DELETE" })) return true;
     const key = `neuroconecta_diary_${subjectId}`;
     const raw = localStorage.getItem(key);
     if (raw) {
@@ -186,7 +169,7 @@ export const Lote1Api = {
   async getSensoryRecords(subjectId: string, profile: UserProfile): Promise<SensoryCheckinRecord[]> {
     try {
       const res = await fetch(`/api/sensory/records?subjectId=${encodeURIComponent(subjectId)}`, {
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -207,7 +190,7 @@ export const Lote1Api = {
     try {
       const res = await fetch("/api/sensory/records", {
         method: "POST",
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
         body: JSON.stringify(record),
       });
       if (res.ok) {
@@ -235,7 +218,7 @@ export const Lote1Api = {
   async getFunctionalPlan(subjectId: string, profile: UserProfile): Promise<FunctionalSupportPlan> {
     try {
       const res = await fetch(`/api/functional-plan/${encodeURIComponent(subjectId)}`, {
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -296,7 +279,7 @@ export const Lote1Api = {
     try {
       const res = await fetch(`/api/functional-plan/${encodeURIComponent(plan.subjectId)}`, {
         method: "PUT",
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
         body: JSON.stringify(plan),
       });
       if (res.ok) {
@@ -320,7 +303,7 @@ export const Lote1Api = {
   async getPeiVersions(subjectId: string, profile: UserProfile): Promise<PeiDraftVersion[]> {
     try {
       const res = await fetch(`/api/pei/versions/${encodeURIComponent(subjectId)}`, {
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -341,7 +324,7 @@ export const Lote1Api = {
     try {
       const res = await fetch("/api/pei/versions", {
         method: "POST",
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
         body: JSON.stringify(draft),
       });
       if (res.ok) {
@@ -368,7 +351,7 @@ export const Lote1Api = {
   async getSchoolFamilyMessages(subjectId: string, profile: UserProfile): Promise<SchoolFamilyMessage[]> {
     try {
       const res = await fetch(`/api/school-family-comm/${encodeURIComponent(subjectId)}`, {
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -389,7 +372,7 @@ export const Lote1Api = {
     try {
       const res = await fetch("/api/school-family-comm", {
         method: "POST",
-        headers: getHeaders(profile),
+        headers: await authHeaders(),
         body: JSON.stringify(msg),
       });
       if (res.ok) {

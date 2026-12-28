@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import securityMigration from "../../supabase/migrations/20261228120000_seguranca.sql?raw";
 
 export interface SupabaseConfig {
   url: string;
@@ -23,9 +24,12 @@ export function getSupabaseProjectRef(targetUrl?: string): string {
   return "projeto";
 }
 
+/** Trocar de projeto pelo navegador só em desenvolvimento: em produção seria um caminho para desviar logins. */
+export const canSwitchProject: boolean = import.meta.env.DEV;
+
 export function getSupabaseConfig(): SupabaseConfig {
   try {
-    const custom = localStorage.getItem("neuroconecta_supabase_custom_config");
+    const custom = canSwitchProject && localStorage.getItem("neuroconecta_supabase_custom_config");
     if (custom) {
       const parsed = JSON.parse(custom);
       if (parsed.url && parsed.anonKey) {
@@ -67,6 +71,7 @@ export function getSupabaseConfig(): SupabaseConfig {
 }
 
 export function saveSupabaseConfig(url: string, anonKey: string): void {
+  if (!canSwitchProject) return;
   let cleanUrl = (url || "").trim();
   if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
     cleanUrl = `https://${cleanUrl}.supabase.co`;
@@ -108,7 +113,10 @@ function safeCreateSupabaseClient(config: SupabaseConfig): SupabaseClient {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        // Sem isto o padrão é o fluxo implícito, que devolve os tokens na URL.
+        flowType: "pkce",
+        // O AuthContext troca o ?code= por sessão; os dois juntos gastariam o código duas vezes.
+        detectSessionInUrl: false,
       },
     });
   } catch (err) {
@@ -263,7 +271,7 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthReport> {
   }
 }
 
-export const SUPABASE_SQL_SCHEMA = `-- ====================================================================
+const BASE_SQL_SCHEMA = `-- ====================================================================
 -- NEUROCONECTA — NC-A1: SCHEMA CANÔNICO, PROFILES, AUDITORIA E RLS
 -- ====================================================================
 
@@ -310,8 +318,8 @@ BEGIN
     NEW.id,
     COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.email),
     COALESCE(NEW.raw_user_meta_data->>'preferred_name', split_part(NEW.email, '@', 1)),
-    COALESCE(NEW.raw_user_meta_data->>'user_role', 'pcd'),
-    COALESCE((NEW.raw_user_meta_data->>'user_role' = 'superadmin'), false)
+    COALESCE(NULLIF(NEW.raw_user_meta_data->>'user_role', 'superadmin'), 'pcd'),
+    false
   )
   ON CONFLICT (id) DO UPDATE SET
     updated_at = timezone('utc'::text, now());
@@ -420,12 +428,12 @@ SELECT
   u.id,
   COALESCE(u.raw_user_meta_data->>'full_name', u.email),
   COALESCE(u.raw_user_meta_data->>'preferred_name', split_part(u.email, '@', 1)),
-  COALESCE(u.raw_user_meta_data->>'user_role', 'pcd'),
-  COALESCE((u.raw_user_meta_data->>'user_role' = 'superadmin'), false)
+  COALESCE(NULLIF(u.raw_user_meta_data->>'user_role', 'superadmin'), 'pcd'),
+  false
 FROM auth.users u
 ON CONFLICT (id) DO NOTHING;
 
--- 6. ROW LEVEL SECURITY (RLS) IDEMPOTENTE & ACESSO SUPERADMIN
+-- 6. ROW LEVEL SECURITY (RLS) IDEMPOTENTE
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.test_history ENABLE ROW LEVEL SECURITY;
@@ -451,11 +459,10 @@ DROP POLICY IF EXISTS "mood_logs_owner" ON public.mood_logs;
 DROP POLICY IF EXISTS "caregiver_logs_owner" ON public.caregiver_logs;
 DROP POLICY IF EXISTS "agenda_events_owner" ON public.agenda_events;
 
--- Políticas de Profiles (Usuário próprio OU SuperAdmin com papel no banco)
+-- Políticas de Profiles (a migração de segurança, ao final, substitui estas)
 CREATE POLICY "profiles_select_own" ON public.profiles FOR SELECT 
 USING (
   auth.uid() = id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND (p.is_super_admin = true OR p.user_role = 'superadmin'))
 );
 
 CREATE POLICY "profiles_insert_own" ON public.profiles FOR INSERT 
@@ -464,11 +471,9 @@ WITH CHECK (auth.uid() = id);
 CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE 
 USING (
   auth.uid() = id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND (p.is_super_admin = true OR p.user_role = 'superadmin'))
 )
 WITH CHECK (
   auth.uid() = id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND (p.is_super_admin = true OR p.user_role = 'superadmin'))
 );
 
 -- Políticas de Auditoria (Append-only e actor verificado)
@@ -478,58 +483,50 @@ WITH CHECK (auth.uid() = actor_user_id);
 CREATE POLICY "audit_events_select_own" ON public.audit_events FOR SELECT 
 USING (
   auth.uid() = actor_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND (p.is_super_admin = true OR p.user_role = 'superadmin'))
 );
 
--- Políticas de Testes (Usuário próprio OU SuperAdmin)
+-- Políticas de Testes (somente a própria pessoa)
 CREATE POLICY "test_history_owner" ON public.test_history FOR ALL 
 USING (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND (p.is_super_admin = true OR p.user_role = 'superadmin'))
 )
 WITH CHECK (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND (p.is_super_admin = true OR p.user_role = 'superadmin'))
 );
 
 -- Políticas de Rotinas, Humor, Cuidadores e Agenda
 CREATE POLICY "routine_tasks_owner" ON public.routine_tasks FOR ALL 
 USING (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 ) 
 WITH CHECK (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 );
 
 CREATE POLICY "mood_logs_owner" ON public.mood_logs FOR ALL 
 USING (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 ) 
 WITH CHECK (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 );
 
 CREATE POLICY "caregiver_logs_owner" ON public.caregiver_logs FOR ALL 
 USING (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 ) 
 WITH CHECK (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 );
 
 CREATE POLICY "agenda_events_owner" ON public.agenda_events FOR ALL 
 USING (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 ) 
 WITH CHECK (
   auth.uid() = owner_user_id 
-  OR EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = auth.uid() AND p.is_super_admin = true)
 );
 `;
+
+/** Esquema base seguido da migração de segurança, para que copiar o script nunca reabra as falhas. */
+export const SUPABASE_SQL_SCHEMA = `${BASE_SQL_SCHEMA}\n${securityMigration}`;

@@ -1,53 +1,53 @@
 import fs from "fs";
 import path from "path";
+import { randomUUID } from "node:crypto";
+import type { z } from "zod";
 import {
   ShareGrant,
+  ShareResourceType,
   ExtendedMoodLogEntry,
   SensoryCheckinRecord,
   FunctionalSupportPlan,
   PeiDraftVersion,
   SchoolFamilyMessage,
 } from "../src/types";
+import { isSameUser, type Actor } from "./auth";
+import type * as schema from "./lote1Schemas";
 
-const STORAGE_DIR = path.join(process.cwd(), "data", "storage");
-
-if (!fs.existsSync(STORAGE_DIR)) {
-  fs.mkdirSync(STORAGE_DIR, { recursive: true });
-}
-
-function getFilePath(filename: string): string {
-  return path.join(STORAGE_DIR, filename);
-}
-
-function readJsonFile<T>(filename: string, fallback: T): T {
-  try {
-    const file = getFilePath(filename);
-    if (!fs.existsSync(file)) {
-      fs.writeFileSync(file, JSON.stringify(fallback, null, 2), "utf-8");
-      return fallback;
-    }
-    const raw = fs.readFileSync(file, "utf-8");
-    return JSON.parse(raw) as T;
-  } catch (err) {
-    console.error(`Erro ao ler ${filename}:`, err);
-    return fallback;
+export class ForbiddenError extends Error {
+  constructor(message = "Você não tem autorização para acessar estes dados.") {
+    super(message);
   }
 }
 
+const STORAGE_DIR = process.env.LOTE1_STORAGE_DIR || path.join(process.cwd(), "data", "storage");
+fs.mkdirSync(STORAGE_DIR, { recursive: true, mode: 0o700 });
+
+const getFilePath = (filename: string) => path.join(STORAGE_DIR, filename);
+
+/** Arquivo ausente é vazio; arquivo ilegível é erro, para a próxima gravação não apagar o que existe. */
+function readJsonFile<T>(filename: string, empty: T): T {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(getFilePath(filename), "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return empty;
+    throw err;
+  }
+  return JSON.parse(raw) as T;
+}
+
+/** Grava num temporário e renomeia: uma queda no meio não deixa o arquivo pela metade. */
 function writeJsonFile<T>(filename: string, data: T): void {
-  try {
-    const file = getFilePath(filename);
-    fs.writeFileSync(file, JSON.stringify(data, null, 2), "utf-8");
-  } catch (err) {
-    console.error(`Erro ao salvar ${filename}:`, err);
-  }
+  const file = getFilePath(filename);
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600 });
+  fs.renameSync(tmp, file);
 }
 
-// Interface de Auditoria
 export interface AuditLogEntry {
   id: string;
   actorId: string;
-  actorRole: string;
   action: string;
   resource: string;
   resourceId?: string;
@@ -56,375 +56,342 @@ export interface AuditLogEntry {
   context: string;
 }
 
-export function logAudit(entry: Omit<AuditLogEntry, "id" | "timestamp">): void {
-  const logs = readJsonFile<AuditLogEntry[]>("audit_log.json", []);
-  const newEntry: AuditLogEntry = {
-    ...entry,
-    id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-    timestamp: new Date().toISOString(),
-  };
-  logs.unshift(newEntry);
-  // Mantém últimos 2000 logs
-  if (logs.length > 2000) logs.pop();
-  writeJsonFile("audit_log.json", logs);
+/** Uma linha por evento, só acréscimo e sem descarte. O ator vem da sessão verificada. */
+function logAudit(actor: Actor, entry: Omit<AuditLogEntry, "id" | "timestamp" | "actorId">): void {
+  const line: AuditLogEntry = { ...entry, id: randomUUID(), actorId: actor.id, timestamp: new Date().toISOString() };
+  fs.appendFileSync(getFilePath("audit_log.jsonl"), JSON.stringify(line) + "\n", { mode: 0o600 });
 }
+
+const now = () => new Date().toISOString();
+
+/** Mantém o id do cliente (usado depois para excluir), salvo se já existir. */
+const uniqueId = (requested: string | undefined, prefix: string, existing: { id: string }[]) =>
+  requested && !existing.some((e) => e.id === requested) ? requested : `${prefix}-${randomUUID()}`;
+
+// --- AUTORIZAÇÃO ---
+// Titular sempre pode. Outra pessoa só com concessão ativa, feita para ela e para aquele recurso.
+
+function hasGrant(actor: Actor, subjectId: string, resource: ShareResourceType, write: boolean): boolean {
+  return readJsonFile<ShareGrant[]>("share_grants.json", []).some(
+    (g) =>
+      g.status === "active" &&
+      g.subjectId.toLowerCase() === subjectId.toLowerCase() &&
+      g.resourceType === resource &&
+      isSameUser(actor, g.grantedToId) &&
+      (!write || g.permission === "CONTRIBUTE" || g.permission === "EDIT")
+  );
+}
+
+function canAccess(actor: Actor, subjectId: string, resource: ShareResourceType, write = false): boolean {
+  return isSameUser(actor, subjectId) || hasGrant(actor, subjectId, resource, write);
+}
+
+function assertAccess(actor: Actor, subjectId: string, resource: ShareResourceType, write = false): void {
+  if (!canAccess(actor, subjectId, resource, write)) throw new ForbiddenError();
+}
+
+const DIARY_RESOURCE = {
+  personal: "diario_pessoal",
+  caregiver_observation: "observacoes_cuidador",
+  school_note: "rotina_escolar",
+} as const satisfies Record<string, ShareResourceType>;
 
 // --- SHARE GRANTS SERVICE ---
 export const ShareGrantsService = {
-  list(subjectId: string): ShareGrant[] {
-    const all = readJsonFile<ShareGrant[]>("share_grants.json", []);
-    return all.filter((g) => g.subjectId === subjectId);
+  list(subjectId: string, actor: Actor): ShareGrant[] {
+    if (!isSameUser(actor, subjectId)) throw new ForbiddenError();
+    return readJsonFile<ShareGrant[]>("share_grants.json", []).filter((g) => isSameUser(actor, g.subjectId));
   },
 
-  hasActiveGrant(
-    subjectId: string,
-    resourceType: string,
-    context?: string
-  ): boolean {
+  create(body: z.output<typeof schema.shareGrantBody>, actor: Actor): ShareGrant {
+    const subjectId = actor.email ?? actor.id;
     const all = readJsonFile<ShareGrant[]>("share_grants.json", []);
-    return all.some(
-      (g) =>
-        g.subjectId === subjectId &&
-        g.resourceType === resourceType &&
-        g.status === "active" &&
-        (!context || g.context === context || g.context === "geral")
-    );
-  },
-
-  create(grant: Omit<ShareGrant, "id" | "status" | "createdAt" | "updatedAt">): ShareGrant {
-    const all = readJsonFile<ShareGrant[]>("share_grants.json", []);
-    const newGrant: ShareGrant = {
-      ...grant,
-      id: `grant-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+    const grant: ShareGrant = {
+      ...body,
+      id: `grant-${randomUUID()}`,
+      subjectId,
+      grantedBy: subjectId,
       status: "active",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: now(),
+      updatedAt: now(),
     };
-    all.unshift(newGrant);
-    writeJsonFile("share_grants.json", all);
-
-    logAudit({
-      actorId: grant.grantedBy,
-      actorRole: "titular",
+    writeJsonFile("share_grants.json", [grant, ...all]);
+    logAudit(actor, {
       action: "GRANT_PERMISSION",
       resource: "ShareGrant",
-      resourceId: newGrant.id,
-      subjectId: grant.subjectId,
+      resourceId: grant.id,
+      subjectId,
       context: grant.context,
     });
-
-    return newGrant;
+    return grant;
   },
 
-  revoke(grantId: string, actorId: string): ShareGrant | null {
+  revoke(grantId: string, actor: Actor): ShareGrant | null {
     const all = readJsonFile<ShareGrant[]>("share_grants.json", []);
-    const idx = all.findIndex((g) => g.id === grantId);
-    if (idx === -1) return null;
+    // Concessão de outra pessoa responde como inexistente, para não confirmar que ela existe.
+    const grant = all.find((g) => g.id === grantId && isSameUser(actor, g.subjectId));
+    if (!grant) return null;
 
-    all[idx].status = "revoked";
-    all[idx].revokedAt = new Date().toISOString();
-    all[idx].updatedAt = new Date().toISOString();
+    grant.status = "revoked";
+    grant.revokedAt = now();
+    grant.updatedAt = now();
     writeJsonFile("share_grants.json", all);
-
-    logAudit({
-      actorId,
-      actorRole: "titular",
+    logAudit(actor, {
       action: "REVOKE_PERMISSION",
       resource: "ShareGrant",
       resourceId: grantId,
-      subjectId: all[idx].subjectId,
-      context: all[idx].context,
+      subjectId: grant.subjectId,
+      context: grant.context,
     });
-
-    return all[idx];
+    return grant;
   },
 };
 
 // --- DIARY & MOOD ENTRIES SERVICE ---
 export const DiaryEntriesService = {
-  list(
-    subjectId: string,
-    actor: { id: string; role: string; professionalRoleType?: string }
-  ): { entries: ExtendedMoodLogEntry[]; deniedPersonalEntriesCount: number } {
-    const all = readJsonFile<ExtendedMoodLogEntry[]>("diary_entries.json", []);
-    const subjectEntries = all.filter((e) => e.subjectId === subjectId || (!e.subjectId && actor.id === subjectId));
+  list(subjectId: string, actor: Actor): { entries: ExtendedMoodLogEntry[]; deniedPersonalEntriesCount: number } {
+    const isSubject = isSameUser(actor, subjectId);
+    const readable = Object.entries(DIARY_RESOURCE)
+      .filter(([, resource]) => canAccess(actor, subjectId, resource))
+      .map(([type]) => type);
+    if (readable.length === 0) throw new ForbiddenError();
 
-    const isSubject = actor.id === subjectId;
-    const isCaregiver = actor.role === "cuidador_educador";
-    const isSchool = actor.role === "escola" || actor.professionalRoleType === "educador";
-    const isSuperAdmin = actor.role === "superadmin";
+    const entries = readJsonFile<ExtendedMoodLogEntry[]>("diary_entries.json", []).filter(
+      (e) =>
+        (isSubject ? isSameUser(actor, e.subjectId) : e.subjectId?.toLowerCase() === subjectId.toLowerCase()) &&
+        readable.includes(e.entryType || "personal")
+    );
 
-    // Verifica se a pessoa concedeu grant para o diário íntimo
-    const hasPersonalDiaryGrant = ShareGrantsService.hasActiveGrant(subjectId, "diario_pessoal");
-
-    let allowed: ExtendedMoodLogEntry[] = [];
-    let deniedPersonalEntriesCount = 0;
-
-    for (const item of subjectEntries) {
-      const entryType = item.entryType || "personal";
-
-      if (entryType === "personal") {
-        if (isSubject || hasPersonalDiaryGrant) {
-          allowed.push(item);
-        } else {
-          deniedPersonalEntriesCount++;
-        }
-      } else if (entryType === "caregiver_observation") {
-        // Cuidador e a própria Pessoa podem ver
-        allowed.push(item);
-      } else if (entryType === "school_note") {
-        // Escola, Pessoa e Cuidador autorizado podem ver
-        allowed.push(item);
-      }
-    }
-
-    logAudit({
-      actorId: actor.id,
-      actorRole: actor.role,
+    logAudit(actor, {
       action: "READ_DIARY_ENTRIES",
       resource: "DiaryEntries",
       subjectId,
-      context: isSchool ? "escola" : isCaregiver ? "cuidador" : "pessoa",
+      context: readable.join(","),
     });
-
-    return { entries: allowed, deniedPersonalEntriesCount };
+    // Quantos registros íntimos existem também é informação íntima: não é revelada a terceiros.
+    return { entries, deniedPersonalEntriesCount: 0 };
   },
 
-  create(entry: ExtendedMoodLogEntry, actor: { id: string; role: string }): ExtendedMoodLogEntry {
-    const all = readJsonFile<ExtendedMoodLogEntry[]>("diary_entries.json", []);
-    
-    // Assegura autoria correta
-    const sanitizedEntry: ExtendedMoodLogEntry = {
-      ...entry,
-      id: entry.id || `entry-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      authorId: actor.id,
-      createdAt: entry.createdAt || new Date().toISOString(),
-    };
-
-    all.unshift(sanitizedEntry);
-    writeJsonFile("diary_entries.json", all);
-
-    logAudit({
-      actorId: actor.id,
-      actorRole: actor.role,
-      action: "CREATE_DIARY_ENTRY",
-      resource: "DiaryEntry",
-      resourceId: sanitizedEntry.id,
-      subjectId: sanitizedEntry.subjectId || actor.id,
-      context: sanitizedEntry.entryType || "personal",
-    });
-
-    return sanitizedEntry;
-  },
-
-  delete(id: string, actor: { id: string; role: string }): boolean {
-    const all = readJsonFile<ExtendedMoodLogEntry[]>("diary_entries.json", []);
-    const idx = all.findIndex((e) => e.id === id);
-    if (idx === -1) return false;
-
-    const target = all[idx];
-    // Apenas o próprio autor ou o titular do subjectId pode remover
-    if (target.authorId !== actor.id && target.subjectId !== actor.id && actor.role !== "superadmin") {
-      return false;
+  create(body: z.output<typeof schema.diaryBody>, actor: Actor): ExtendedMoodLogEntry {
+    const subjectId = body.subjectId ?? actor.email ?? actor.id;
+    if (body.entryType === "personal") {
+      if (!isSameUser(actor, subjectId)) {
+        throw new ForbiddenError("Só a própria pessoa pode escrever no diário pessoal.");
+      }
+    } else {
+      assertAccess(actor, subjectId, DIARY_RESOURCE[body.entryType], true);
     }
 
-    all.splice(idx, 1);
-    writeJsonFile("diary_entries.json", all);
+    const all = readJsonFile<ExtendedMoodLogEntry[]>("diary_entries.json", []);
+    const entry: ExtendedMoodLogEntry = {
+      ...body,
+      id: uniqueId(body.id, "entry", all),
+      subjectId,
+      authorId: actor.id,
+      authorName: actor.name,
+      authorRole: actor.declaredRole,
+      createdAt: now(),
+    };
+    writeJsonFile("diary_entries.json", [entry, ...all]);
+    logAudit(actor, {
+      action: "CREATE_DIARY_ENTRY",
+      resource: "DiaryEntry",
+      resourceId: entry.id,
+      subjectId,
+      context: body.entryType,
+    });
+    return entry;
+  },
 
-    logAudit({
-      actorId: actor.id,
-      actorRole: actor.role,
+  /** Titular ou autor pode excluir. */
+  delete(id: string, actor: Actor): boolean {
+    const all = readJsonFile<ExtendedMoodLogEntry[]>("diary_entries.json", []);
+    const target = all.find((e) => e.id === id && (isSameUser(actor, e.authorId) || isSameUser(actor, e.subjectId)));
+    if (!target) return false;
+
+    writeJsonFile("diary_entries.json", all.filter((e) => e !== target));
+    logAudit(actor, {
       action: "DELETE_DIARY_ENTRY",
       resource: "DiaryEntry",
       resourceId: id,
       subjectId: target.subjectId || actor.id,
       context: target.entryType || "personal",
     });
-
     return true;
   },
 };
 
 // --- SENSORY CHECKIN RECORDS SERVICE ---
 export const SensoryRecordsService = {
-  list(subjectId: string): SensoryCheckinRecord[] {
-    const all = readJsonFile<SensoryCheckinRecord[]>("sensory_records.json", []);
-    return all.filter((r) => r.subjectId === subjectId);
+  list(subjectId: string, actor: Actor): SensoryCheckinRecord[] {
+    assertAccess(actor, subjectId, "necessidades_sensoriais");
+    return readJsonFile<SensoryCheckinRecord[]>("sensory_records.json", []).filter((r) => r.subjectId === subjectId);
   },
 
-  create(record: SensoryCheckinRecord, actor: { id: string; role: string }): SensoryCheckinRecord {
+  create(body: z.output<typeof schema.sensoryBody>, actor: Actor): SensoryCheckinRecord {
+    const subjectId = body.subjectId ?? actor.email ?? actor.id;
+    assertAccess(actor, subjectId, "necessidades_sensoriais", true);
     const all = readJsonFile<SensoryCheckinRecord[]>("sensory_records.json", []);
-    const sanitized: SensoryCheckinRecord = {
-      ...record,
-      id: record.id || `sensory-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    const record: SensoryCheckinRecord = {
+      ...body,
+      id: uniqueId(body.id, "sensory", all),
+      subjectId,
       authorId: actor.id,
-      createdAt: record.createdAt || new Date().toISOString(),
+      authorName: actor.name,
+      createdAt: now(),
     };
-    all.unshift(sanitized);
-    writeJsonFile("sensory_records.json", all);
-
-    logAudit({
-      actorId: actor.id,
-      actorRole: actor.role,
+    writeJsonFile("sensory_records.json", [record, ...all]);
+    logAudit(actor, {
       action: "CREATE_SENSORY_CHECKIN",
       resource: "SensoryRecord",
-      resourceId: sanitized.id,
-      subjectId: sanitized.subjectId,
+      resourceId: record.id,
+      subjectId,
       context: "regulação_sensorial",
     });
-
-    return sanitized;
+    return record;
   },
 };
 
 // --- FUNCTIONAL SUPPORT PLAN SERVICE ---
+function readPlan(subjectId: string): FunctionalSupportPlan {
+  const all = readJsonFile<Record<string, FunctionalSupportPlan>>("functional_plans.json", {});
+  if (Object.hasOwn(all, subjectId)) return all[subjectId];
+  // Plano inicial padrão neuroafirmativo
+  const defaultPlan: FunctionalSupportPlan = {
+    id: `plan-${subjectId}`,
+    subjectId,
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    updatedBy: subjectId,
+    communicationPreferences: [
+      "Prefere instruções diretas, claras e fracionadas por escrito.",
+      "Em momentos de sobrecarga, aceita respostas por cartões de texto, apontamento ou WhatsApp.",
+    ],
+    sensoryOverloadSigns: [
+      "Cobre os ouvidos com as mãos ou abaixa a cabeça.",
+      "Respiração curta ou inquietação motora (stimming aumentado).",
+      "Redução drástica ou cessação espontânea da fala verbal (shutdown).",
+    ],
+    helpfulStrategies: [
+      "Permitir ir ao Cantinho da Calma ou ambiente silencioso sem questionamentos.",
+      "Uso liberado de fones abafadores de ruído.",
+      "Oferecer um copo de água fresca e dar tempo sem cobranças.",
+    ],
+    whatToAvoid: [
+      "Não tocar ou segurar o corpo sem consentimento prévio.",
+      "Não exigir contato visual direto nem respostas imediatas.",
+      "Não tratar a sobrecarga como birra, afronta ou desobediência.",
+    ],
+    transitionAlerts: "Avisar com 5 a 10 minutos de antecedência sobre qualquer mudança de sala, tarefa ou rotina.",
+    breakRequestProtocol: "O aluno/indivíduo pode exibir o cartão de pausa visual ou sinalizar para se retirar temporariamente.",
+    schoolAccommodationsAgreed: [
+      "Tempo adicional de 50% em avaliações escritas.",
+      "Enunciados claros e objetivos em avaliações.",
+      "Assento afastado de portas e caixas de som.",
+    ],
+    authorizedSupportContacts: [],
+  };
+  return defaultPlan;
+}
+
 export const FunctionalPlanService = {
-  get(subjectId: string): FunctionalSupportPlan {
-    const all = readJsonFile<Record<string, FunctionalSupportPlan>>("functional_plans.json", {});
-    if (all[subjectId]) {
-      return all[subjectId];
-    }
-    // Plano inicial padrão neuroafirmativo
-    const defaultPlan: FunctionalSupportPlan = {
-      id: `plan-${subjectId}`,
-      subjectId,
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      updatedBy: subjectId,
-      communicationPreferences: [
-        "Prefere instruções diretas, claras e fracionadas por escrito.",
-        "Em momentos de sobrecarga, aceita respostas por cartões de texto, apontamento ou WhatsApp.",
-      ],
-      sensoryOverloadSigns: [
-        "Cobre os ouvidos com as mãos ou abaixa a cabeça.",
-        "Respiração curta ou inquietação motora (stimming aumentado).",
-        "Redução drástica ou cessação espontânea da fala verbal (shutdown).",
-      ],
-      helpfulStrategies: [
-        "Permitir ir ao Cantinho da Calma ou ambiente silencioso sem questionamentos.",
-        "Uso liberado de fones abafadores de ruído.",
-        "Oferecer um copo de água fresca e dar tempo sem cobranças.",
-      ],
-      whatToAvoid: [
-        "Não tocar ou segurar o corpo sem consentimento prévio.",
-        "Não exigir contato visual direto nem respostas imediatas.",
-        "Não tratar a sobrecarga como birra, afronta ou desobediência.",
-      ],
-      transitionAlerts: "Avisar com 5 a 10 minutos de antecedência sobre qualquer mudança de sala, tarefa ou rotina.",
-      breakRequestProtocol: "O aluno/indivíduo pode exibir o cartão de pausa visual ou sinalizar para se retirar temporariamente.",
-      schoolAccommodationsAgreed: [
-        "Tempo adicional de 50% em avaliações escritas.",
-        "Enunciados claros e objetivos em avaliações.",
-        "Assento afastado de portas e caixas de som.",
-      ],
-      authorizedSupportContacts: [],
-    };
-    all[subjectId] = defaultPlan;
-    writeJsonFile("functional_plans.json", all);
-    return defaultPlan;
+  get(subjectId: string, actor: Actor): FunctionalSupportPlan {
+    assertAccess(actor, subjectId, "plano_funcional");
+    return readPlan(subjectId);
   },
 
-  update(plan: FunctionalSupportPlan, actor: { id: string; role: string }): FunctionalSupportPlan {
-    const all = readJsonFile<Record<string, FunctionalSupportPlan>>("functional_plans.json", {});
-    const existing = all[plan.subjectId] || this.get(plan.subjectId);
-    
-    const updatedPlan: FunctionalSupportPlan = {
-      ...plan,
-      version: (existing.version || 1) + 1,
-      updatedAt: new Date().toISOString(),
+  update(body: z.output<typeof schema.functionalPlanBody>, actor: Actor): FunctionalSupportPlan {
+    assertAccess(actor, body.subjectId, "plano_funcional", true);
+    const plan: FunctionalSupportPlan = {
+      ...body,
+      version: (readPlan(body.subjectId).version || 1) + 1,
+      updatedAt: now(),
       updatedBy: actor.id,
     };
-    all[plan.subjectId] = updatedPlan;
-    writeJsonFile("functional_plans.json", all);
-
-    logAudit({
-      actorId: actor.id,
-      actorRole: actor.role,
+    const all = readJsonFile<Record<string, FunctionalSupportPlan>>("functional_plans.json", {});
+    writeJsonFile("functional_plans.json", { ...all, [body.subjectId]: plan });
+    logAudit(actor, {
       action: "UPDATE_FUNCTIONAL_PLAN",
       resource: "FunctionalSupportPlan",
-      resourceId: updatedPlan.id,
-      subjectId: updatedPlan.subjectId,
+      resourceId: plan.id,
+      subjectId: plan.subjectId,
       context: "apoio_individual",
     });
-
-    return updatedPlan;
+    return plan;
   },
 };
 
 // --- PEI DRAFT VERSIONS SERVICE ---
+// PEI e recados escola-família seguem a concessão "Rotina e Acomodações Escolares".
 export const PeiService = {
-  list(subjectId: string): PeiDraftVersion[] {
-    const all = readJsonFile<PeiDraftVersion[]>("pei_versions.json", []);
-    return all.filter((p) => p.subjectId === subjectId).sort((a, b) => b.version - a.version);
+  list(subjectId: string, actor: Actor): PeiDraftVersion[] {
+    assertAccess(actor, subjectId, "rotina_escolar");
+    return readJsonFile<PeiDraftVersion[]>("pei_versions.json", [])
+      .filter((p) => p.subjectId === subjectId)
+      .sort((a, b) => b.version - a.version);
   },
 
-  createVersion(draft: Omit<PeiDraftVersion, "id" | "version" | "createdAt">, actor: { id: string; role: string }): PeiDraftVersion {
+  createVersion(body: z.output<typeof schema.peiBody>, actor: Actor): PeiDraftVersion {
+    assertAccess(actor, body.subjectId, "rotina_escolar", true);
     const all = readJsonFile<PeiDraftVersion[]>("pei_versions.json", []);
-    const subjectPeis = all.filter((p) => p.subjectId === draft.subjectId);
-    const nextVersion = subjectPeis.length > 0 ? Math.max(...subjectPeis.map((p) => p.version)) + 1 : 1;
-
-    const newVersion: PeiDraftVersion = {
-      ...draft,
-      id: `pei-${Date.now()}-v${nextVersion}`,
-      version: nextVersion,
-      createdAt: new Date().toISOString(),
+    const version = Math.max(0, ...all.filter((p) => p.subjectId === body.subjectId).map((p) => p.version)) + 1;
+    const created: PeiDraftVersion = {
+      ...body,
+      id: `pei-${randomUUID()}`,
+      version,
+      createdAt: now(),
       createdBy: actor.id,
-      creatorRole: actor.role,
+      creatorRole: actor.declaredRole,
     };
-
-    all.unshift(newVersion);
-    writeJsonFile("pei_versions.json", all);
-
-    logAudit({
-      actorId: actor.id,
-      actorRole: actor.role,
+    writeJsonFile("pei_versions.json", [created, ...all]);
+    logAudit(actor, {
       action: "CREATE_PEI_DRAFT_VERSION",
       resource: "PeiDraftVersion",
-      resourceId: newVersion.id,
-      subjectId: newVersion.subjectId,
+      resourceId: created.id,
+      subjectId: created.subjectId,
       context: "educacao_especial_aee",
     });
-
-    return newVersion;
+    return created;
   },
 };
 
 // --- SCHOOL-FAMILY BIDIRECTIONAL COMMUNICATION SERVICE ---
 export const SchoolFamilyCommService = {
-  list(subjectId: string): SchoolFamilyMessage[] {
-    const all = readJsonFile<SchoolFamilyMessage[]>("school_family_messages.json", []);
-    return all.filter((m) => m.subjectId === subjectId);
+  list(subjectId: string, actor: Actor): SchoolFamilyMessage[] {
+    assertAccess(actor, subjectId, "rotina_escolar");
+    return readJsonFile<SchoolFamilyMessage[]>("school_family_messages.json", []).filter(
+      (m) => m.subjectId === subjectId
+    );
   },
 
-  create(msg: Omit<SchoolFamilyMessage, "id" | "createdAt" | "readByOtherContext">, actor: { id: string; role: string }): SchoolFamilyMessage {
+  create(body: z.output<typeof schema.schoolFamilyBody>, actor: Actor): SchoolFamilyMessage {
+    assertAccess(actor, body.subjectId, "rotina_escolar", true);
     const all = readJsonFile<SchoolFamilyMessage[]>("school_family_messages.json", []);
-    const newMsg: SchoolFamilyMessage = {
-      ...msg,
-      id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    const message: SchoolFamilyMessage = {
+      ...body,
+      id: `msg-${randomUUID()}`,
       authorId: actor.id,
+      authorName: actor.name,
       readByOtherContext: false,
-      createdAt: new Date().toISOString(),
+      createdAt: now(),
     };
-    all.unshift(newMsg);
-    writeJsonFile("school_family_messages.json", all);
-
-    logAudit({
-      actorId: actor.id,
-      actorRole: actor.role,
+    writeJsonFile("school_family_messages.json", [message, ...all]);
+    logAudit(actor, {
       action: "CREATE_SCHOOL_FAMILY_MESSAGE",
       resource: "SchoolFamilyMessage",
-      resourceId: newMsg.id,
-      subjectId: newMsg.subjectId,
-      context: newMsg.authorContext,
+      resourceId: message.id,
+      subjectId: message.subjectId,
+      context: message.authorContext,
     });
-
-    return newMsg;
+    return message;
   },
 
-  markRead(id: string): boolean {
+  /** Quem escreveu não marca a própria mensagem como lida. */
+  markRead(id: string, actor: Actor): boolean {
     const all = readJsonFile<SchoolFamilyMessage[]>("school_family_messages.json", []);
     const target = all.find((m) => m.id === id);
-    if (!target) return false;
+    if (!target || !canAccess(actor, target.subjectId, "rotina_escolar")) return false;
+    if (isSameUser(actor, target.authorId)) throw new ForbiddenError("A leitura é marcada por quem recebe a mensagem.");
     target.readByOtherContext = true;
     writeJsonFile("school_family_messages.json", all);
     return true;

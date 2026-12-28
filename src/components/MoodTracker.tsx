@@ -142,7 +142,11 @@ export const MoodTracker: React.FC<MoodTrackerProps> = ({
 
   const handleDeleteEntry = async (id: string) => {
     if (!confirm("Tem certeza que deseja excluir este registro?")) return;
-    await Lote1Api.deleteDiaryEntry(id, subjectId, profile);
+    try {
+      await Lote1Api.deleteDiaryEntry(id, subjectId, profile);
+    } catch (e) {
+      alert(`O registro não foi excluído. ${e instanceof Error ? e.message : ""}`);
+    }
     await fetchLogs();
   };
 

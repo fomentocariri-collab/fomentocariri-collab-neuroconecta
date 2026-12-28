@@ -79,8 +79,8 @@ BEGIN
     NEW.id,
     COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.email),
     COALESCE(NEW.raw_user_meta_data->>'preferred_name', split_part(NEW.email, '@', 1)),
-    COALESCE(NEW.raw_user_meta_data->>'user_role', 'pcd'),
-    COALESCE((NEW.raw_user_meta_data->>'is_super_admin')::boolean, (NEW.raw_user_meta_data->>'user_role' = 'superadmin'), false)
+    COALESCE(NULLIF(NEW.raw_user_meta_data->>'user_role', 'superadmin'), 'pcd'),
+    false
   )
   ON CONFLICT (id) DO UPDATE SET
     updated_at = timezone('utc'::text, now());
@@ -109,8 +109,8 @@ SELECT
   u.id,
   COALESCE(u.raw_user_meta_data->>'full_name', u.email),
   COALESCE(u.raw_user_meta_data->>'preferred_name', split_part(u.email, '@', 1)),
-  COALESCE(u.raw_user_meta_data->>'user_role', 'pcd'),
-  COALESCE((u.raw_user_meta_data->>'is_super_admin')::boolean, (u.raw_user_meta_data->>'user_role' = 'superadmin'), false),
+  COALESCE(NULLIF(u.raw_user_meta_data->>'user_role', 'superadmin'), 'pcd'),
+  false,
   COALESCE(u.created_at, timezone('utc'::text, now())),
   timezone('utc'::text, now())
 FROM auth.users u

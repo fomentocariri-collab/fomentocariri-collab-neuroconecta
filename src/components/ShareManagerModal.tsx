@@ -35,11 +35,13 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
 
   // Form State
   const [grantedToName, setGrantedToName] = useState("");
+  const [grantedToEmail, setGrantedToEmail] = useState("");
   const [relationship, setRelationship] = useState<ShareGrant["relationship"]>("cuidador");
   const [context, setContext] = useState<ShareContext>("familia_cuidador");
   const [resourceType, setResourceType] = useState<ShareResourceType>("plano_funcional");
   const [description, setDescription] = useState("");
   const [confirmedPersonalDiary, setConfirmedPersonalDiary] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [actionStatus, setActionStatus] = useState<string | null>(null);
 
   const subjectId = userProfile.email || "user-local";
@@ -69,39 +71,50 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
     }
 
     setLoading(true);
-    const newGrant = await Lote1Api.createShareGrant(
-      {
-        subjectId,
-        subjectName: userProfile.preferredName,
-        grantedBy: userProfile.email || "user-local",
-        grantedToName: grantedToName.trim(),
-        relationship,
-        context,
-        resourceType,
-        permission: "VIEW",
-        description: description.trim() || undefined,
-      },
-      userProfile
-    );
-
-    setGrants([newGrant, ...grants]);
-    setGrantedToName("");
-    setDescription("");
-    setShowAddForm(false);
-    setConfirmedPersonalDiary(false);
-    setActionStatus("Permissão concedida com sucesso!");
-    setLoading(false);
-    setTimeout(() => setActionStatus(null), 3000);
+    try {
+      const newGrant = await Lote1Api.createShareGrant(
+        {
+          subjectId,
+          subjectName: userProfile.preferredName,
+          grantedBy: userProfile.email || "user-local",
+          grantedToName: grantedToName.trim(),
+          grantedToId: grantedToEmail.trim().toLowerCase(),
+          relationship,
+          context,
+          resourceType,
+          permission: "VIEW",
+          description: description.trim() || undefined,
+        },
+        userProfile
+      );
+      setGrants([newGrant, ...grants]);
+      setGrantedToName("");
+      setGrantedToEmail("");
+      setDescription("");
+      setShowAddForm(false);
+      setConfirmedPersonalDiary(false);
+      setActionError(null);
+      setActionStatus("Permissão concedida com sucesso!");
+      setTimeout(() => setActionStatus(null), 3000);
+    } catch (e) {
+      setActionError(`A permissão não foi concedida. ${e instanceof Error ? e.message : ""}`);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleRevoke = async (id: string) => {
     if (!confirm("Deseja realmente revogar este compartilhamento imediatamente?")) return;
     setLoading(true);
-    await Lote1Api.revokeShareGrant(id, subjectId, userProfile);
+    try {
+      await Lote1Api.revokeShareGrant(id, subjectId, userProfile);
+      setActionError(null);
+      setActionStatus("Compartilhamento revogado com sucesso.");
+      setTimeout(() => setActionStatus(null), 3000);
+    } catch (e) {
+      setActionError(`O acesso continua ativo: a revogação falhou. ${e instanceof Error ? e.message : ""}`);
+    }
     await loadGrants();
-    setActionStatus("Compartilhamento revogado com sucesso.");
-    setLoading(false);
-    setTimeout(() => setActionStatus(null), 3000);
   };
 
   const getResourceLabel = (type: ShareResourceType) => {
@@ -172,6 +185,12 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
             </div>
           )}
 
+          {actionError && (
+            <div role="alert" className="p-3 bg-rose-950/80 border border-rose-700 text-rose-200 rounded-xl text-xs font-semibold">
+              {actionError}
+            </div>
+          )}
+
           {/* Quick Stats / Active Grants */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
@@ -209,6 +228,21 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
                     placeholder="Ex: Mãe / Cuidadora Ana, Escola Municipal..."
                     value={grantedToName}
                     onChange={(e) => setGrantedToName(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder:text-slate-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="grant-email" className="text-xs text-slate-300 font-medium">
+                    E-mail da conta que terá acesso:
+                  </label>
+                  <input
+                    id="grant-email"
+                    type="email"
+                    required
+                    placeholder="Só esta conta poderá ver"
+                    value={grantedToEmail}
+                    onChange={(e) => setGrantedToEmail(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder:text-slate-500"
                   />
                 </div>
@@ -341,6 +375,7 @@ export const ShareManagerModal: React.FC<ShareManagerModalProps> = ({
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-sm text-slate-100">{g.grantedToName}</span>
+                        <span className="text-xs text-slate-400">{g.grantedToId || "sem conta indicada: não dá acesso"}</span>
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                             isActive

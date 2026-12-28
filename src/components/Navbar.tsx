@@ -105,7 +105,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const { user, isAuthenticated, isSuperAdmin, signOut } = useCurrentUser();
+  const { user, isAuthenticated, isSuperAdmin, isOfflineMode, signOut } = useCurrentUser();
+  const isSynced = isAuthenticated && !isOfflineMode;
   const { timerState, formatTime } = useFocusTimer();
 
   // Close dropdown on click outside
@@ -241,12 +242,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div 
           className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-800/80 border border-slate-700/80 text-[11px] font-medium"
           title={
-            isAuthenticated 
+            isSynced 
               ? `Autenticado no Supabase com ID persistente: ${user?.id || userProfile.id}` 
               : "Sessão local em execução. Conecte sua conta para sincronização segura na nuvem."
           }
         >
-          {isAuthenticated ? (
+          {isSynced ? (
             <>
               <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50 animate-pulse" />
               <span className="text-emerald-300 font-semibold">Supabase Nuvem</span>
@@ -392,8 +393,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   onClick={async () => {
                     setIsUserMenuOpen(false);
-                    await signOut();
-                    setActiveTab("chat");
+                    if (await signOut()) setActiveTab("chat");
                   }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold rounded-xl text-rose-300 hover:text-rose-100 hover:bg-rose-950/60 transition"
                 >

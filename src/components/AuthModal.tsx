@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { LogIn, UserPlus, ShieldCheck, Lock, Mail, User, CheckCircle2, AlertCircle, Sparkles, Key, LogOut, X, Calendar, ExternalLink, Info, ArrowRight, HelpCircle, Database, Settings, RotateCcw, ChevronDown, ChevronUp, Check } from "lucide-react";
 import { UserProfile, UserRole, ProfessionalRoleType, getAgeCategory, calculateAge } from "../types";
 import { useCurrentUser } from "../contexts/AuthContext";
-import { getSupabaseConfig, getSupabaseProjectRef, saveSupabaseConfig, resetSupabaseConfig } from "../lib/supabase";
+import { canSwitchProject, getSupabaseConfig, getSupabaseProjectRef, saveSupabaseConfig, resetSupabaseConfig } from "../lib/supabase";
 import neuroconectaLogo from "../assets/logo";
 
 interface AuthModalProps {
@@ -34,7 +34,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [professionalRoleType, setProfessionalRoleType] = useState<ProfessionalRoleType>("medico");
   const [professionalRegisterNumber, setProfessionalRegisterNumber] = useState("");
   const [diagnosisStatus, setDiagnosisStatus] = useState("nao_informado");
-  const [lgpdConsent, setLgpdConsent] = useState(true);
+  const [lgpdConsent, setLgpdConsent] = useState(false);
+  const [offlineLocal, setOfflineLocal] = useState(false);
   
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -52,7 +53,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const currentProjectRef = getSupabaseProjectRef(supabaseConfig.url);
 
-  const { signIn, signUp, signInWithGoogle } = useCurrentUser();
+  const { signIn, signUp, signInWithGoogle, signInLocal } = useCurrentUser();
 
   // Fecha o modal e conclui login automaticamente assim que a sessão é confirmada (seja por senha, popup OAuth ou PKCE)
   useEffect(() => {
@@ -168,12 +169,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setLoading(true);
 
     try {
-      const isSuperAdminRequested = userRole === "superadmin";
-
       const res = await signUp(email, password, {
         preferredName: name.trim(),
-        userRole: isSuperAdminRequested ? "superadmin" : userRole,
-        professionalRoleType: isSuperAdminRequested ? "medico" : professionalRoleType,
+        userRole,
+        professionalRoleType,
         professionalRegisterNumber: professionalRegisterNumber.trim() || undefined,
         diagnosisStatus: diagnosisStatus as any,
         birthDate: birthDate,
@@ -181,15 +180,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       if (res.error) {
         setErrorMessage(res.error);
+        setOfflineLocal(!!res.offline);
         setLoading(false);
         return;
       }
 
-      if (res.isOfflineFallback) {
-        setSuccessMessage("Conta criada em Modo Local Seguro! Seus dados e preferências estão salvos neste dispositivo.");
-      } else {
-        setSuccessMessage("Conta criada com sucesso no Supabase! Sessão canônica ativa.");
-      }
+      setSuccessMessage("Conta criada com sucesso no Supabase! Sessão canônica ativa.");
 
       setTimeout(() => {
         if (res.user) {
@@ -199,8 +195,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             preferredName: name.trim(),
             pronouns: "não informado",
             birthDate: birthDate,
-            userRole: isSuperAdminRequested ? "superadmin" : userRole,
-            professionalRoleType: isSuperAdminRequested ? "medico" : professionalRoleType,
+            userRole,
+            professionalRoleType,
             professionalRegisterNumber: professionalRegisterNumber.trim() || undefined,
             diagnosisStatus: diagnosisStatus as any,
             supportLevel: "nao_especificado",
@@ -209,7 +205,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             lowStimulationMode: false,
             onboardingCompleted: true,
             isGuest: false,
-            isSuperAdmin: isSuperAdminRequested || Boolean(res.user.user_metadata?.is_super_admin),
           });
         }
         onClose();
@@ -239,15 +234,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       if (res.error) {
         setErrorMessage(res.error);
+        setOfflineLocal(!!res.offline);
         setLoading(false);
         return;
       }
 
-      if (res.isOfflineFallback) {
-        setSuccessMessage("Entrando em Modo Local Seguro (Nuvem offline - seus dados e perfil permanecem protegidos neste dispositivo).");
-      } else {
-        setSuccessMessage("Autenticado com sucesso via Supabase Auth!");
-      }
+      setSuccessMessage("Autenticado com sucesso via Supabase Auth!");
 
       setTimeout(() => {
         if (res.user) {
@@ -272,6 +264,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleOpenLocal = async () => {
+    await signInLocal(
+      email,
+      mode === "register"
+        ? {
+            preferredName: name.trim(),
+            userRole,
+            professionalRoleType,
+            professionalRegisterNumber: professionalRegisterNumber.trim() || undefined,
+            diagnosisStatus: diagnosisStatus as UserProfile["diagnosisStatus"],
+            birthDate,
+          }
+        : undefined
+    );
+    onClose();
   };
 
   return (
@@ -363,7 +372,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 )}
               </div>
             </div>
-            <button
+            {canSwitchProject && <button
               type="button"
               onClick={() => setShowProjectSettings(!showProjectSettings)}
               className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold flex items-center gap-1 transition flex-shrink-0 ${
@@ -376,11 +385,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             >
               <Settings className="w-3 h-3" />
               <span>{showProjectSettings ? "Fechar" : "Trocar Projeto"}</span>
-            </button>
+            </button>}
           </div>
 
           {/* Project Configuration Drawer */}
-          {showProjectSettings && (
+          {canSwitchProject && showProjectSettings && (
             <form onSubmit={handleSaveProjectConfig} className={`p-3.5 border rounded-2xl space-y-3 text-xs animate-fadeIn ${
               isDark ? "bg-slate-900 border-cyan-800/70 shadow-lg" : "bg-cyan-50/50 border-cyan-200 shadow-sm"
             }`}>
@@ -533,7 +542,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
 
                 {/* Project Switcher Prompt if project ID is wrong */}
-                <div className={`p-2.5 rounded-xl border flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 ${
+                {canSwitchProject && <div className={`p-2.5 rounded-xl border flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 ${
                   isDark ? "bg-slate-900/90 border-amber-800/80" : "bg-white border-amber-300"
                 }`}>
                   <div className="text-[11px]">
@@ -550,32 +559,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <Settings className="w-3.5 h-3.5" />
                     <span>Conectar Meu Projeto</span>
                   </button>
-                </div>
-
-                {/* Immediate quick resolution */}
-                <div className={`p-2.5 rounded-xl border flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 ${
-                  isDark ? "bg-slate-900/80 border-slate-700" : "bg-white border-amber-200"
-                }`}>
-                  <div className="text-[11px]">
-                    <span className="font-semibold block">Acesse agora mesmo com seu Gmail:</span>
-                    <span className={`${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                      Não precisa esperar a configuração do Google Cloud.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmail("fomentocariri@gmail.com");
-                      setMode("login");
-                      setErrorMessage("");
-                      setGoogleProviderWarning(null);
-                    }}
-                    className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition shadow-sm whitespace-nowrap"
-                  >
-                    <span>Usar fomentocariri@gmail.com</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                </div>}
 
                 {/* How to enable in Supabase Dashboard */}
                 <div className={`text-[10.5px] p-2.5 rounded-xl border space-y-1.5 ${
@@ -632,7 +616,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             isDark ? "bg-slate-950 border-slate-800" : "bg-slate-100 border-slate-200"
           }`}>
             <button
-              onClick={() => { setMode("login"); setErrorMessage(""); }}
+              onClick={() => { setMode("login"); setErrorMessage(""); setOfflineLocal(false); }}
               className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
                 mode === "login"
                   ? "bg-teal-600 text-white shadow"
@@ -642,7 +626,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <LogIn className="w-3.5 h-3.5" /> Entrar na Conta
             </button>
             <button
-              onClick={() => { setMode("register"); setErrorMessage(""); }}
+              onClick={() => { setMode("register"); setErrorMessage(""); setOfflineLocal(false); }}
               className={`py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
                 mode === "register"
                   ? "bg-teal-600 text-white shadow"
@@ -652,6 +636,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <UserPlus className="w-3.5 h-3.5" /> Criar Conta
             </button>
           </div>
+
+          {offlineLocal && (
+            <button
+              type="button"
+              onClick={handleOpenLocal}
+              className="w-full p-3 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 rounded-xl text-xs text-left space-y-1"
+            >
+              <span className="block font-bold">Usar o modo local deste aparelho</span>
+              <span className="block text-slate-300">
+                Sem senha e sem sincronizar. Quem usar este aparelho poderá ver os registros.
+              </span>
+            </button>
+          )}
 
           {/* Feedback Messages */}
           {errorMessage && (
@@ -835,7 +832,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <option value="cuidador_familiar" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>🏡 Família / Cuidador(a) (Apoio compartilhado e diário)</option>
                     <option value="cuidador_educador" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>🎓 Educador(a) / Escola / AEE (Acomodações DUA e PEI)</option>
                     <option value="profissional_apoio" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>🤝 Profissional de Apoio (Terapia, Psicologia e Apoio Funcional)</option>
-                    <option value="superadmin" className={isDark ? "bg-slate-900 text-slate-100" : "bg-white text-slate-900"}>⚡ Administrador(a) do Sistema (Gestão técnica)</option>
                   </select>
                 </div>
 

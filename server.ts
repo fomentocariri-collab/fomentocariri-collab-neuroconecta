@@ -1,397 +1,65 @@
 import express from "express";
 import path from "path";
-import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
-import {
-  ShareGrantsService,
-  DiaryEntriesService,
-  SensoryRecordsService,
-  FunctionalPlanService,
-  PeiService,
-  SchoolFamilyCommService,
-} from "./server/lote1Service";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { getActor, requireAuth, supabaseOrigin, supabaseVerifier } from "./server/auth";
+import { authCallbackPage } from "./server/authCallback";
+import { chatBody } from "./server/chat";
+import { lote1Router } from "./server/lote1Routes";
 
 dotenv.config();
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = 3000;
 
-app.use(express.json({ limit: "10mb" }));
+const isProduction = process.env.NODE_ENV === "production";
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(
+  helmet({
+    // CSP do app depende do inventário de fontes, áudios e domínios externos; a página de callback já tem a sua.
+    contentSecurityPolicy: false,
+    // O login Google abre em popup e precisa manter window.opener.
+    crossOriginOpenerPolicy: false,
+    // O editor do AI Studio exibe o app em iframe durante o desenvolvimento.
+    frameguard: isProduction ? { action: "sameorigin" } : false,
+    hsts: isProduction,
+  })
+);
+app.use(express.json({ limit: "512kb" }));
 
-// Helper de extração de ator da requisição
-function getActorFromReq(req: express.Request) {
-  const actorId = (req.headers["x-actor-id"] as string) || (req.query.actorId as string) || req.body?.actorId || "anon-user";
-  const actorRole = (req.headers["x-actor-role"] as string) || (req.query.actorRole as string) || req.body?.actorRole || "pcd";
-  const actorName = (req.headers["x-actor-name"] as string) || (req.query.actorName as string) || req.body?.actorName || "Usuário";
-  const profRole = (req.headers["x-actor-professional-role"] as string) || (req.query.actorProfRole as string) || req.body?.actorProfRole;
+const auth = requireAuth(supabaseVerifier());
 
-  return { id: actorId, role: actorRole, name: actorName, professionalRoleType: profRole };
-}
-
-// ==========================================
-// SUPABASE AUTH & GOOGLE OAUTH CALLBACK
-// ==========================================
-
-// Diagnóstico rápido de conectividade e status do provedor Google no Supabase
-app.get("/api/auth/check-google-provider", async (req, res) => {
-  const targetUrl = (req.query.url as string) || process.env.VITE_SUPABASE_URL || "https://gbjanxdyllxpsydsubcx.supabase.co";
-  const cleanUrl = targetUrl.trim().replace(/\/+$/, "");
-
-  try {
-    const authEndpoint = `${cleanUrl}/auth/v1/authorize?provider=google`;
-    const checkRes = await fetch(authEndpoint, { 
-      method: "GET", 
-      redirect: "manual",
-      headers: { "Accept": "application/json, text/html" }
-    });
-
-    // Se o provedor estiver ativo, o Supabase responde com 302/303 redirecionando para accounts.google.com
-    if (checkRes.status === 302 || checkRes.status === 303 || checkRes.status === 307) {
-      const location = checkRes.headers.get("location") || "";
-      return res.json({
-        enabled: true,
-        status: checkRes.status,
-        redirectsToGoogle: location.includes("accounts.google.com"),
-        location: location.slice(0, 100),
+// Diagnóstico do provedor Google. Consulta só o projeto configurado no servidor.
+app.get(
+  "/api/auth/check-google-provider",
+  rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false }),
+  async (_req, res) => {
+    const origin = supabaseOrigin();
+    if (!origin) return res.json({ enabled: false, message: "Supabase não configurado no servidor." });
+    try {
+      const check = await fetch(`${origin}/auth/v1/authorize?provider=google`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(5_000),
       });
-    }
-
-    // Se o provedor estiver desativado, o Supabase retorna status 400 com payload JSON
-    const body: any = await checkRes.json().catch(() => ({}));
-    const isUnsupported = body?.error_code === "validation_failed" || (body?.msg && body.msg.toLowerCase().includes("provider is not enabled"));
-
-    return res.json({
-      enabled: false,
-      status: checkRes.status,
-      providerDisabled: isUnsupported,
-      message: body?.msg || "Provedor Google não respondeu com redirecionamento de autorização.",
-      raw: body,
-    });
-  } catch (err: any) {
-    const msg = err?.message || String(err);
-    const isDnsError = msg.includes("ENOTFOUND") || msg.includes("getaddrinfo") || msg.includes("fetch failed");
-    return res.json({
-      enabled: false,
-      isDnsError,
-      message: isDnsError ? `Não foi possível resolver o endereço do projeto Supabase: ${cleanUrl}` : msg,
-    });
-  }
-});
-
-// Endpoint canônico para retorno de popup ou redirecionamento OAuth do Supabase
-app.get(["/auth/callback", "/auth/callback/"], (req, res) => {
-  res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.send(`<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NeuroConecta — Autenticação Google</title>
-  <style>
-    body {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #090d16;
-      color: #f1f5f9;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      margin: 0;
-      padding: 1.25rem;
-      box-sizing: border-box;
-    }
-    .card {
-      background: #0f172a;
-      border: 1px solid #1e293b;
-      border-radius: 1.25rem;
-      padding: 2.25rem 2rem;
-      max-width: 440px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
-    }
-    .spinner {
-      width: 44px;
-      height: 44px;
-      border: 3.5px solid rgba(20, 184, 166, 0.2);
-      border-top-color: #14b8a6;
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-      margin: 0 auto 1.25rem;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    h2 { font-size: 1.15rem; font-weight: 800; margin: 0 0 0.5rem; color: #fff; letter-spacing: -0.01em; }
-    p { font-size: 0.875rem; color: #94a3b8; margin: 0; line-height: 1.5; }
-    .error-box { 
-      margin-top: 1rem; 
-      padding: 0.75rem 1rem; 
-      background: rgba(239, 68, 68, 0.1); 
-      border: 1px solid rgba(239, 68, 68, 0.3); 
-      border-radius: 0.75rem; 
-      color: #fca5a5; 
-      font-size: 0.8rem; 
-      text-align: left;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="spinner" id="spinner"></div>
-    <h2 id="title">Conectando ao NeuroConecta...</h2>
-    <p id="desc">Validando sua sessão do Google. Esta janela fechará automaticamente em instantes.</p>
-    <div id="error-box" class="error-box" style="display:none;"></div>
-  </div>
-  <script>
-    (function() {
-      var search = window.location.search;
-      var hash = window.location.hash;
-      var params = new URLSearchParams(search);
-      var errorMsg = params.get('error_description') || params.get('error');
-
-      if (errorMsg) {
-        var spinner = document.getElementById('spinner');
-        if (spinner) spinner.style.display = 'none';
-        document.getElementById('title').textContent = 'Aviso de Autenticação';
-        document.getElementById('desc').textContent = 'O provedor retornou uma mensagem durante a autenticação.';
-        var errBox = document.getElementById('error-box');
-        errBox.style.display = 'block';
-        errBox.textContent = decodeURIComponent(errorMsg);
-      }
-
-      var payload = {
-        type: 'SUPABASE_AUTH_CALLBACK',
-        search: search,
-        hash: hash,
-        error: errorMsg || null
-      };
-
-      // 1. Notifica a janela principal (opener) se existir
-      if (window.opener && !window.opener.closed) {
-        try {
-          window.opener.postMessage(payload, '*');
-          setTimeout(function() {
-            window.close();
-          }, 800);
-          return;
-        } catch (e) {
-          console.warn('Erro ao enviar postMessage para opener:', e);
-        }
-      }
-
-      // 2. Se não houver opener (janela inteira redirecionada), encaminha para a aplicação principal
-      setTimeout(function() {
-        window.location.href = '/' + search + hash;
-      }, 1000);
-    })();
-  </script>
-</body>
-</html>`);
-});
-
-// ==========================================
-// ENDPOINTS DO LOTE 1: ARQUITETURA DE APOIO
-// ==========================================
-
-// 1. Matriz de Compartilhamento Granular (Share Grants)
-app.get("/api/share-grants", (req, res) => {
-  const subjectId = (req.query.subjectId as string) || getActorFromReq(req).id;
-  const grants = ShareGrantsService.list(subjectId);
-  res.json({ grants });
-});
-
-app.post("/api/share-grants", (req, res) => {
-  const actor = getActorFromReq(req);
-  const { grantedToName, relationship, context, resourceType, permission, description, subjectId } = req.body;
-
-  if (!grantedToName || !context || !resourceType) {
-    return res.status(400).json({ error: "Campos obrigatórios: grantedToName, context, resourceType." });
-  }
-
-  const newGrant = ShareGrantsService.create({
-    subjectId: subjectId || actor.id,
-    subjectName: req.body.subjectName,
-    grantedBy: actor.id,
-    grantedToName,
-    grantedToId: req.body.grantedToId,
-    relationship: relationship || "outro",
-    context,
-    resourceType,
-    permission: permission || "VIEW",
-    description,
-  });
-
-  res.status(201).json({ grant: newGrant });
-});
-
-app.patch("/api/share-grants/:id/revoke", (req, res) => {
-  const actor = getActorFromReq(req);
-  const grantId = req.params.id;
-  const revoked = ShareGrantsService.revoke(grantId, actor.id);
-
-  if (!revoked) {
-    return res.status(404).json({ error: "Concessão não encontrada." });
-  }
-
-  res.json({ grant: revoked, message: "Concessão revogada com sucesso." });
-});
-
-// 2. Diário & Humor com Isolamento e Controle de Privacidade Estrito
-app.get("/api/diary/entries", (req, res) => {
-  const actor = getActorFromReq(req);
-  const subjectId = (req.query.subjectId as string) || actor.id;
-
-  const { entries, deniedPersonalEntriesCount } = DiaryEntriesService.list(subjectId, actor);
-  res.json({ entries, deniedPersonalEntriesCount });
-});
-
-app.post("/api/diary/entries", (req, res) => {
-  const actor = getActorFromReq(req);
-  const entry = req.body;
-
-  if (!entry || !entry.mood) {
-    return res.status(400).json({ error: "Dados de humor são obrigatórios." });
-  }
-
-  // Previne personificação indevida
-  let entryType = entry.entryType;
-  if (!entryType) {
-    if (actor.role === "escola" || actor.professionalRoleType === "educador") {
-      entryType = "school_note";
-    } else if (actor.role === "cuidador_educador") {
-      entryType = "caregiver_observation";
-    } else {
-      entryType = "personal";
+      if (check.status >= 300 && check.status < 400) return res.json({ enabled: true });
+      const body: any = await check.json().catch(() => ({}));
+      return res.json({
+        enabled: false,
+        providerDisabled:
+          body?.error_code === "validation_failed" ||
+          String(body?.msg ?? "").toLowerCase().includes("provider is not enabled"),
+      });
+    } catch (err: any) {
+      return res.json({ enabled: false, isDnsError: err?.cause?.code === "ENOTFOUND" });
     }
   }
+);
 
-  // Escola não pode postar no diário íntimo pessoal da pessoa
-  if ((actor.role === "escola" || actor.professionalRoleType === "educador") && entryType === "personal") {
-    return res.status(403).json({ error: "Acesso negado: escola só pode emitir notas pedagógicas ou de contexto escolar." });
-  }
-
-  const created = DiaryEntriesService.create(
-    {
-      ...entry,
-      entryType,
-      authorName: actor.name || entry.authorName || "Anônimo",
-      authorRole: actor.role,
-    },
-    actor
-  );
-
-  res.status(201).json({ entry: created });
-});
-
-app.delete("/api/diary/entries/:id", (req, res) => {
-  const actor = getActorFromReq(req);
-  const success = DiaryEntriesService.delete(req.params.id, actor);
-
-  if (!success) {
-    return res.status(403).json({ error: "Não autorizado a excluir este registro." });
-  }
-
-  res.json({ success: true, message: "Registro removido com sucesso." });
-});
-
-// 3. Regulação Sensorial (Autopercepção e Check-ins)
-app.get("/api/sensory/records", (req, res) => {
-  const actor = getActorFromReq(req);
-  const subjectId = (req.query.subjectId as string) || actor.id;
-  const records = SensoryRecordsService.list(subjectId);
-  res.json({ records });
-});
-
-app.post("/api/sensory/records", (req, res) => {
-  const actor = getActorFromReq(req);
-  const record = req.body;
-
-  if (typeof record.energyLevel !== "number" || typeof record.sensoryOverloadLevel !== "number") {
-    return res.status(400).json({ error: "energyLevel e sensoryOverloadLevel são obrigatórios." });
-  }
-
-  const created = SensoryRecordsService.create(
-    {
-      ...record,
-      subjectId: record.subjectId || actor.id,
-      authorName: actor.name,
-    },
-    actor
-  );
-
-  res.status(201).json({ record: created });
-});
-
-// 4. Plano Individual de Apoio Funcional
-app.get("/api/functional-plan/:subjectId", (req, res) => {
-  const plan = FunctionalPlanService.get(req.params.subjectId);
-  res.json({ plan });
-});
-
-app.put("/api/functional-plan/:subjectId", (req, res) => {
-  const actor = getActorFromReq(req);
-  const plan = req.body;
-
-  if (!plan || plan.subjectId !== req.params.subjectId) {
-    return res.status(400).json({ error: "Identificador subjectId inconsistente no corpo da requisição." });
-  }
-
-  const updated = FunctionalPlanService.update(plan, actor);
-  res.json({ plan: updated });
-});
-
-// 5. Minutas de PEI com Versionamento
-app.get("/api/pei/versions/:subjectId", (req, res) => {
-  const versions = PeiService.list(req.params.subjectId);
-  res.json({ versions });
-});
-
-app.post("/api/pei/versions", (req, res) => {
-  const actor = getActorFromReq(req);
-  const draft = req.body;
-
-  if (!draft.subjectId || !draft.schoolName) {
-    return res.status(400).json({ error: "subjectId e schoolName são obrigatórios." });
-  }
-
-  const created = PeiService.createVersion(draft, actor);
-  res.status(201).json({ version: created });
-});
-
-// 6. Comunicação Bidirecional Escola-Família
-app.get("/api/school-family-comm/:subjectId", (req, res) => {
-  const msgs = SchoolFamilyCommService.list(req.params.subjectId);
-  res.json({ messages: msgs });
-});
-
-app.post("/api/school-family-comm", (req, res) => {
-  const actor = getActorFromReq(req);
-  const msg = req.body;
-
-  if (!msg.subjectId || !msg.content || !msg.type) {
-    return res.status(400).json({ error: "subjectId, content e type são obrigatórios." });
-  }
-
-  const created = SchoolFamilyCommService.create(
-    {
-      ...msg,
-      authorName: actor.name,
-      authorContext: msg.authorContext || (actor.role === "escola" || actor.professionalRoleType === "educador" ? "escola" : "familia"),
-    },
-    actor
-  );
-
-  res.status(201).json({ message: created });
-});
-
-app.patch("/api/school-family-comm/:id/read", (req, res) => {
-  const success = SchoolFamilyCommService.markRead(req.params.id);
-  res.json({ success });
-});
+app.get(["/auth/callback", "/auth/callback/"], authCallbackPage);
 
 // Initialize Gemini Client safely
 let aiClient: GoogleGenAI | null = null;
@@ -475,9 +143,8 @@ Você ajusta o direcionamento prático conforme o CONTEXTO DO APOIO selecionado:
 
 Estilo de resposta: Claro, empático, direto, em Português do Brasil, sem jargões artificiais nem promessas de cura.`;
 
-function getFallbackAssistantReply(userMessage: string, userContext?: any, rawRole: string = "meu_apoio"): string {
+function getFallbackAssistantReply(userMessage: string, rawRole: string = "meu_apoio"): string {
   const text = (userMessage || "").toLowerCase().trim();
-  const name = userContext?.preferredName && userContext.preferredName !== "Visitante" ? `, ${userContext.preferredName}` : "";
   const role = normalizeSupportContext(rawRole);
 
   // 1. Detecção de Crise e Sobrecarga Aguda (Prioridade Máxima)
@@ -491,7 +158,7 @@ function getFallbackAssistantReply(userMessage: string, userContext?: any, rawRo
     text.includes("socorro") ||
     text.includes("sobrecarga extrema")
   ) {
-    return `Olá${name}. Estou aqui com você. Se estiver passando por um momento de sobrecarga sensorial ou emocional intensa:
+    return `Olá. Estou aqui com você. Se estiver passando por um momento de sobrecarga sensorial ou emocional intensa:
 
 💙 **Estratégia Imediata de Descompressão e Acolhimento:**
 1. **Reduza Estímulos Imediatamente:** Vá para um local menos iluminado, abaixe o volume ambiente, coloque fones com cancelamento ou feche os olhos por alguns minutos.
@@ -515,7 +182,7 @@ function getFallbackAssistantReply(userMessage: string, userContext?: any, rawRo
     text.includes("agenda")
   ) {
     return `[Apoio à Função Executiva: Estrutura do Dia]
-Olá${name}! Ter uma previsão clara do dia reduz a ansiedade e evita a sobrecarga cognitiva.
+Olá! Ter uma previsão clara do dia reduz a ansiedade e evita a sobrecarga cognitiva.
 
 Aqui está uma proposta de **Estrutura Visual em 4 Blocos Flexíveis**:
 
@@ -550,7 +217,7 @@ Aqui está uma proposta de **Estrutura Visual em 4 Blocos Flexíveis**:
     text.includes("paralisia")
   ) {
     return `[Protocolo de Desbloqueio Executivo & Micro-Passos]
-Olá${name}! A paralisia de início não é preguiça — é sobrecarga do cérebro ao tentar processar o todo de uma vez.
+Olá! A paralisia de início não é preguiça — é sobrecarga do cérebro ao tentar processar o todo de uma vez.
 
 Vamos transformar essa tarefa grande em **micro-ações fáceis de começar**:
 
@@ -580,7 +247,7 @@ Qual é a tarefa que você precisa começar hoje? Se quiser, me diga em poucas p
     text.includes("mensagem por escrito")
   ) {
     return `[Modelo de Comunicação: Solicitação por Escrito]
-Olá${name}! Pedir orientações por escrito garante clareza, previsibilidade e evita lapsos de memória de trabalho.
+Olá! Pedir orientações por escrito garante clareza, previsibilidade e evita lapsos de memória de trabalho.
 
 Aqui está um modelo pronto, educado e assertivo para você enviar por email ou mensagem:
 
@@ -607,7 +274,7 @@ Aqui está um modelo pronto, educado e assertivo para você enviar por email ou 
     text.includes("cancelamento")
   ) {
     return `[Modelo de Comunicação: Acomodação Sensorial & Fones]
-Olá${name}! O uso de fones abafadores ou com cancelamento ativo de ruído é uma adaptação de acessibilidade essencial e comprovada para reduzir a sobrecarga sensorial e fadiga cognitiva.
+Olá! O uso de fones abafadores ou com cancelamento ativo de ruído é uma adaptação de acessibilidade essencial e comprovada para reduzir a sobrecarga sensorial e fadiga cognitiva.
 
 Aqui está um modelo assertivo para solicitar essa acomodação no trabalho ou estudo:
 
@@ -638,7 +305,7 @@ Aqui está um modelo assertivo para solicitar essa acomodação no trabalho ou e
     role === "educacao"
   ) {
     return `[Apoio Pedagógico & Desenho Universal para a Aprendizagem (DUA)]
-Olá${name}! Adaptar atividades não significa empobrecer o conteúdo, mas sim remover barreiras para que o aprendizado aconteça.
+Olá! Adaptar atividades não significa empobrecer o conteúdo, mas sim remover barreiras para que o aprendizado aconteça.
 
 Aqui estão 4 estratégias práticas de acessibilidade pedagógica:
 
@@ -668,7 +335,7 @@ Deseja adaptar uma atividade específica agora? Cole o enunciado ou tema que div
     text.includes("limites")
   ) {
     return `[Script Social Assertivo: Estabelecendo Limites Saudáveis]
-Olá${name}! Dizer "não" de forma educada é um ato de preservação do seu bem-estar e da sua energia vital.
+Olá! Dizer "não" de forma educada é um ato de preservação do seu bem-estar e da sua energia vital.
 
 Aqui estão scripts prontos para situações comuns:
 
@@ -691,7 +358,7 @@ Aqui estão scripts prontos para situações comuns:
     text.includes("respiração")
   ) {
     return `[Guia Rápido de Autorregulação & Pausa Restauradora]
-Olá${name}. Reserve estes próximos 3 minutos para cuidar do seu equilíbrio sensorial:
+Olá. Reserve estes próximos 3 minutos para cuidar do seu equilíbrio sensorial:
 
 🌬️ **1. Respiração no Ritmo 4-4-6:**
 • Inspire pelo nariz contando até 4.
@@ -720,7 +387,7 @@ Você merece esse momento de pausa. Como seu corpo está se sentindo agora?`;
     text.includes("energia")
   ) {
     return `[Apoio à Autoavaliação Funcional do Momento]
-Olá${name}! Acompanhar como estão a sua energia, estímulos e foco é a base da autorregulação diária.
+Olá! Acompanhar como estão a sua energia, estímulos e foco é a base da autorregulação diária.
 
 💡 **Recomendações Práticas:**
 • Se sua energia estiver **baixa** ou houver **sobrecarga sensorial**: ative a proteção executiva — diminua luzes, coloque fones e foque apenas no que for indispensável.
@@ -733,7 +400,7 @@ Como está sua energia e o ambiente sonoro ao seu redor agora? Posso te apoiar a
   // Contextos Específicos
   if (role === "saude") {
     return `[Apoio para Organização & Preparação em Saúde]
-Olá${name}. 
+Olá. 
 
 ⚠️ **Aviso Importante:** Esta ferramenta oferece apoio exclusivamente para organizar suas anotações, histórico e dúvidas para consultas. Não realiza diagnóstico, não prescreve medicamentos e não substitui avaliação médica ou multiprofissional.
 
@@ -747,7 +414,7 @@ O que você gostaria de organizar para a sua próxima consulta?`;
 
   if (role === "trabalho") {
     return `[Apoio para Acessibilidade & Organização no Trabalho]
-Olá${name}. 
+Olá. 
 
 ℹ️ **Aviso:** Este recurso auxilia na redação de comunicações práticas e organização funcional. Não emite parecer jurídico, médico ou trabalhista.
 
@@ -761,7 +428,7 @@ Qual demanda de trabalho você gostaria de estruturar agora?`;
 
   if (role === "familia_cuidado") {
     return `[Apoio à Família & Rede de Cuidados]
-Olá${name}! O papel da rede de apoio é promover acolhimento, previsibilidade e redução de barreiras no cotidiano.
+Olá! O papel da rede de apoio é promover acolhimento, previsibilidade e redução de barreiras no cotidiano.
 
 Como posso apoiar a rotina da sua família hoje?
 • **Planejamento da semana:** Montar uma rotina doméstica equilibrada com tempo previsto para descompressão.
@@ -772,7 +439,7 @@ Como posso apoiar a rotina da sua família hoje?
 
   if (role === "comunicacao_acessibilidade") {
     return `[Comunicação & Acessibilidade]
-Olá${name}! A comunicação clara e autêntica reduz a ansiedade e evita mal-entendidos.
+Olá! A comunicação clara e autêntica reduz a ansiedade e evita mal-entendidos.
 
 Posso te apoiar a:
 • **Criar scripts sociais:** Textos prontos para conversas delicadas, convites ou recusas educadas.
@@ -785,7 +452,7 @@ Qual mensagem ou conversa você gostaria de preparar?`;
 
   if (role === "organizacao_rotina") {
     return `[Organização & Rotina Funcional]
-Olá${name}! Ter uma rotina visual e previsível alivia a sobrecarga executiva.
+Olá! Ter uma rotina visual e previsível alivia a sobrecarga executiva.
 
 Posso te apoiar a:
 • **Estruturar seu dia:** Montar uma lista visual de tarefas dividida em Manhã, Tarde e Noite.
@@ -797,7 +464,7 @@ Qual atividade ou período do dia você gostaria de organizar?`;
   }
 
   // Resposta padrão geral acolhedora e neuroafirmativa
-  return `Olá${name}! Sou o copiloto de apoio do **NeuroConecta**.
+  return `Olá! Sou o copiloto de apoio do **NeuroConecta**.
 
 Recebi sua mensagem sobre "${userMessage.substring(0, 80)}".
 
@@ -810,63 +477,50 @@ Como posso apoiar você neste momento? Posso ajudar com:
 Digite o que você gostaria de estruturar ou clique em uma das sugestões rápidas acima!`;
 }
 
-app.post("/api/chat", async (req, res) => {
-  try {
-    const { messages, userContext, interactionRole } = req.body;
+const chatLimit = rateLimit({
+  windowMs: 60_000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => getActor(req).id,
+  message: { error: "Muitas mensagens em pouco tempo. Aguarde um minuto." },
+});
 
-    if (!Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({ error: "Campo 'messages' é obrigatório e deve ser um array." });
-    }
+app.post("/api/chat", auth, chatLimit, async (req, res) => {
+  const parsed = chatBody.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Mensagem inválida ou longa demais." });
 
-    const lastUserMsg = [...messages].reverse().find((m: any) => m.role === "user")?.content || "";
-    const activeRole = normalizeSupportContext(interactionRole);
-    const ai = getGenAI();
+  const { messages, interactionRole } = parsed.data;
+  const lastUserMsg = messages.filter((m) => m.role === "user").at(-1)?.content ?? "";
+  const activeRole = normalizeSupportContext(interactionRole);
+  const ai = getGenAI();
 
-    if (ai) {
-      let contextPrompt = `[CONTEXTO DO APOIO SELECIONADO: ${activeRole.toUpperCase()}]\n`;
-      if (userContext) {
-        contextPrompt += `[Perfil do Usuário: Nome="${userContext.preferredName || "Não informado"}", Status="${userContext.diagnosisStatus || "Não informado"}"]\n\n`;
-      }
+  if (ai) {
+    // Nome e diagnóstico não são enviados ao Gemini: só o contexto de apoio e a conversa.
+    const history = messages
+      .map((m) => `${m.role === "user" ? "Usuário" : "NeuroConecta"}: ${m.content}`)
+      .join("\n\n");
+    const prompt = `[CONTEXTO DO APOIO SELECIONADO: ${activeRole.toUpperCase()}]\n\n${history}\n\nNeuroConecta:`;
 
-      const formattedHistory = messages
-        .map((m: { role: string; content: string }) => {
-          const roleName = m.role === "user" ? "Usuário" : "NeuroConecta";
-          return `${roleName}: ${m.content}`;
-        })
-        .join("\n\n");
-
-      const fullPrompt = `${contextPrompt}${formattedHistory}\n\nNeuroConecta:`;
-
-      // Supported Gemini models per SDK guidelines
-      const modelsToTry = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.1-flash-lite"];
-      for (const modelName of modelsToTry) {
-        try {
-          const response = await ai.models.generateContent({
-            model: modelName,
-            contents: fullPrompt,
-            config: {
-              systemInstruction: SYSTEM_INSTRUCTION,
-              temperature: 0.7,
-            },
-          });
-
-          if (response && response.text) {
-            return res.json({ reply: response.text });
-          }
-        } catch (genErr: any) {
-          console.warn(`Tentativa com modelo ${modelName} falhou:`, genErr?.message || genErr);
-        }
+    for (const model of ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.1-flash-lite"]) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: { systemInstruction: SYSTEM_INSTRUCTION, temperature: 0.7 },
+        });
+        if (response?.text) return res.json({ reply: response.text });
+      } catch (err: any) {
+        console.warn(`Tentativa com modelo ${model} falhou:`, err?.message || err);
       }
     }
-
-    // Fallback if AI key is missing or model calls fail
-    const fallbackReply = getFallbackAssistantReply(lastUserMsg, userContext, activeRole);
-    return res.json({ reply: fallbackReply });
-  } catch (error: any) {
-    console.error("Erro na rota /api/chat:", error);
-    const fallbackReply = getFallbackAssistantReply("", req.body?.userContext, req.body?.interactionRole || "usuario");
-    return res.json({ reply: fallbackReply });
   }
+  return res.json({ reply: getFallbackAssistantReply(lastUserMsg, activeRole) });
+});
+
+app.use("/api", auth, lote1Router());
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "Rota não encontrada." });
 });
 
 async function startServer() {
