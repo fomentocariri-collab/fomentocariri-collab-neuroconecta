@@ -23,7 +23,7 @@ import {
 interface PsychopedagogyCycleViewProps {
   plan: PsychopedagogyPlan;
   selectedUser: AssistedUserSummary | null;
-  onSavePlan: (updatedPlan: PsychopedagogyPlan) => void;
+  onSavePlan: (updatedPlan: PsychopedagogyPlan) => Promise<void>;
   onPlanActivityForGoal: (goal: PsychopedagogyGoal) => void;
   isDark?: boolean;
 }
@@ -47,16 +47,20 @@ export const PsychopedagogyCycleView: React.FC<PsychopedagogyCycleViewProps> = (
   const [newGoalCriteria, setNewGoalCriteria] = useState("");
   const [newGoalStrategy, setNewGoalStrategy] = useState("");
 
-  const handleSaveHeader = () => {
-    onSavePlan({
-      ...plan,
-      demandDescription,
-      developmentContext,
-    });
+  const handleSaveHeader = async () => {
+    try {
+      await onSavePlan({
+        ...plan,
+        demandDescription,
+        developmentContext,
+      });
+    } catch {
+      return; // quem salva já avisou na tela; o texto digitado continua no formulário
+    }
     setIsEditingHeader(false);
   };
 
-  const handleAddGoal = (e: React.FormEvent) => {
+  const handleAddGoal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newGoalDesc.trim()) return;
 
@@ -72,10 +76,14 @@ export const PsychopedagogyCycleView: React.FC<PsychopedagogyCycleViewProps> = (
       reviewDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
     };
 
-    onSavePlan({
-      ...plan,
-      priorityGoals: [...plan.priorityGoals, createdGoal],
-    });
+    try {
+      await onSavePlan({
+        ...plan,
+        priorityGoals: [...plan.priorityGoals, createdGoal],
+      });
+    } catch {
+      return; // quem salva já avisou na tela; o texto digitado continua no formulário
+    }
 
     setNewGoalDesc("");
     setNewGoalCriteria("");

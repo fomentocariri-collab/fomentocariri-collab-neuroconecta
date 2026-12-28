@@ -22,6 +22,8 @@ import { UserProfile, SavedTestResult, RoutineTask, FunctionalSupportPlan, PeiDr
 import { Lote1Api } from "../services/lote1Client";
 import { AcademicReviewModal } from "./AcademicReviewModal";
 import { generateFunctionalReportPdf } from "../utils/pdfGenerator";
+import { normalizeRole, ROLE_INFO } from "../lib/access";
+import { useAccess } from "../contexts/AccessContext";
 import { PsychologyAllianceReportModal } from "./planner/PsychologyAllianceReportModal";
 import { smartPlannerService } from "../services/smartPlannerService";
 
@@ -90,6 +92,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
     return [];
   });
 
+  const { can } = useAccess();
   const isSuperAdmin =
     Boolean(userProfile.isSuperAdmin === true || userProfile.userRole === "superadmin");
 
@@ -309,10 +312,10 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
 
   const isCaregiver = 
     userProfile.userRole === "cuidador_familiar" || 
-    userProfile.userRole === "cuidador_educador";
+    userProfile.userRole === "cuidador";
 
   const isSupportProfessional = 
-    userProfile.userRole === "profissional_apoio";
+    userProfile.userRole === "profissional_apoio" || userProfile.userRole === "psicologo";
 
   const documentTitle = isEducator
     ? "Relatório Pedagógico & Síntese Funcional de Acompanhamento"
@@ -480,7 +483,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
         interpretation: t.res.interpretationLevel || "Concluído"
       })),
       emitterName: userProfile.preferredName || "Profissional / Apoiador Responsável",
-      emitterRole: userProfile.userRole === "profissional_saude" ? "Profissional Multidisciplinar" : userProfile.userRole === "cuidador_educador" ? "Educador / Cuidador" : "Apoiador Cadastrado",
+      emitterRole: ROLE_INFO[normalizeRole(userProfile.userRole)].label,
     });
   };
 
@@ -819,6 +822,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
       </div>
 
       {/* Entrada para Relatório Especializado: Psicologia / Aliança Terapêutica */}
+      {can("psicologia") && (
       <div className="no-print bg-indigo-950/40 border border-indigo-800/80 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-indigo-900/60 text-indigo-300 border border-indigo-700/80 rounded-xl shrink-0">
@@ -860,6 +864,7 @@ export const ReportHub: React.FC<ReportHubProps> = ({ userProfile, onNavigateToT
           <span>Acessar Relatório da Aliança (PDF)</span>
         </button>
       </div>
+      )}
 
       {/* Modal: Cadastrar Novo Registro */}
       {showAddPatientModal && (

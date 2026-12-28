@@ -45,14 +45,10 @@ import { MusicTherapyIndicatorsView } from "./musictherapy/MusicTherapyIndicator
 import { MusicTherapyReportGenerator } from "./musictherapy/MusicTherapyReportGenerator";
 import { MusicTherapyDocumentsView } from "./musictherapy/MusicTherapyDocumentsView";
 import { MusicotherapyCase } from "../types/musicotherapy";
-<<<<<<< Updated upstream
-import { auditService } from "../services/auditService";
-=======
 import { useAccess } from "../contexts/AccessContext";
 import { useClinicalData } from "../hooks/useClinicalData";
 import { musicotherapyService } from "../services/musicotherapyService";
 import { ClinicalLoadGate } from "./musictherapy/ClinicalLoadGate";
->>>>>>> Stashed changes
 
 interface MusicotherapyHubProps {
   isDark?: boolean;
@@ -147,7 +143,8 @@ const SOUND_PRESETS: SoundPreset[] = [
 const OPEN_CASE_KEY = "neuroconecta_mt_open_case_id";
 
 export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = false }) => {
-  const [mainSection, setMainSection] = useState<
+  const clinical = useAccess().can("musicoterapia_clinica");
+  const [section, setMainSection] = useState<
     | "historico"
     | "nova_sessao"
     | "laboratorio_sons"
@@ -158,6 +155,8 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
     | "relatorios"
     | "documentos"
   >("historico");
+  /** Sem perfil clínico, o módulo é só a biblioteca de sons. */
+  const mainSection = clinical ? section : "laboratorio_sons";
 
   const { data: cases, setData: setCases, state: casesState, reload: reloadCases } = useClinicalData<MusicotherapyCase[]>(
     clinical ? "cases" : null,
@@ -186,23 +185,10 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
     setMainSection("nova_sessao");
   };
 
-<<<<<<< Updated upstream
-  const handleSaveSession = (newSession: MusicTherapySession) => {
-    setSessions((prev) => {
-      const existingIdx = prev.findIndex((s) => s.id === newSession.id);
-      if (existingIdx >= 0) {
-        const next = [...prev];
-        next[existingIdx] = newSession;
-        return next;
-      }
-      return [...prev, newSession];
-    });
-=======
   const handleSaveSession = async (session: MusicTherapySession, sign: boolean) => {
     const saved = await musicotherapyService.saveSession(session, currentCase!, sign);
     setSessions((prev) => [...prev.filter((s) => s.id !== saved.id), saved]);
     setDraft(undefined);
->>>>>>> Stashed changes
     setMainSection("historico");
   };
 
@@ -474,6 +460,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6 animate-fadeIn">
       
       {/* Primary Clinical Section Switcher */}
+      {clinical && (
       <div className={`p-3 rounded-3xl border space-y-3 shadow-sm ${
         isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"
       }`}>
@@ -623,6 +610,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
           </div>
         </div>
       </div>
+      )}
 
       {clinical && mainSection !== "laboratorio_sons" && (
         <ClinicalLoadGate state={casesState} onRetry={reloadCases}>

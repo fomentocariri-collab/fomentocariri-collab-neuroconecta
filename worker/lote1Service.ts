@@ -149,7 +149,7 @@ export const DiaryEntriesService = {
       subjectId,
       authorId: actor.id,
       authorName: actor.name,
-      authorRole: actor.declaredRole,
+      authorRole: actor.role,
       createdAt: now(),
     };
     await audit(ctx, "CREATE_DIARY_ENTRY", "DiaryEntry", subjectId, body.entryType, entry.id);
@@ -277,7 +277,7 @@ export const PeiService = {
       version: Math.max(0, ...existing.map((p) => p.version)) + 1,
       createdAt: now(),
       createdBy: actor.id,
-      creatorRole: actor.declaredRole,
+      creatorRole: actor.role,
     };
     await audit(ctx, "CREATE_PEI_DRAFT_VERSION", "PeiDraftVersion", created.subjectId, "educacao_especial_aee", created.id);
     try {

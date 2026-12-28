@@ -17,15 +17,15 @@ INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
   (:ana, 'ana@x.com', '{}'),
   (:mal, 'mal@x.com', '{"user_role":"superadmin","is_super_admin":true}'),
   (:adm, 'adm@x.com', '{}');
-SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'pcdfalse', 'cadastro como superadmin');
+SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'visitantefalse', 'cadastro como superadmin');
 
 SET ROLE authenticated;
 SELECT pg_temp.login(:mal);
 UPDATE profiles SET user_role = 'superadmin', is_super_admin = true WHERE id = :mal;
-SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'pcdfalse', 'autopromoção por update');
+SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'visitantefalse', 'autopromoção por update');
 INSERT INTO profiles (id, user_role, is_super_admin) VALUES (:mal, 'superadmin', true)
   ON CONFLICT (id) DO UPDATE SET user_role = excluded.user_role, is_super_admin = excluded.is_super_admin;
-SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'pcdfalse', 'autopromoção por upsert');
+SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'visitantefalse', 'autopromoção por upsert');
 SELECT pg_temp.eq((SELECT count(*) FROM profiles), 1::bigint, 'perfil alheio visível');
 SELECT pg_temp.denied($$INSERT INTO nc_private.platform_admins VALUES ('00000000-0000-0000-0000-00000000000b')$$, 'entrar na lista de administradores');
 SELECT pg_temp.denied($$INSERT INTO audit_events (actor_user_id, action, entity_type) VALUES ('00000000-0000-0000-0000-00000000000a','X','x')$$, 'auditoria em nome de outro');
@@ -36,7 +36,8 @@ INSERT INTO nc_private.platform_admins (user_id) VALUES (:adm);
 SET ROLE authenticated;
 SELECT pg_temp.login(:adm);
 SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :adm), 'superadmintrue', 'administrador cadastrado');
-SELECT pg_temp.eq((SELECT count(*) FROM profiles), 3::bigint, 'administrador lê perfis');
+SELECT pg_temp.eq((SELECT count(*) FROM profiles), 1::bigint, 'superadmin não lê o perfil íntimo dos outros');
+SELECT pg_temp.eq((SELECT count(*) FROM admin_list_users()), 3::bigint, 'superadmin lista usuários');
 SELECT pg_temp.login(:ana);
 INSERT INTO mood_logs (id, owner_user_id, date, time, mood_score, energy_score) VALUES ('m1', :ana, '2026-12-28', '10:00', 3, 3);
 SELECT pg_temp.login(:mal);
@@ -49,6 +50,11 @@ SELECT to_regclass('public.assisted_people') IS NOT NULL AS has_people \gset
 SET ROLE authenticated;
 SELECT pg_temp.login(:ana);
 INSERT INTO assisted_people (id, created_by, full_name) VALUES (:p, :ana, 'Paciente');
+SELECT pg_temp.denied($$INSERT INTO psychology_processes (id, professional_user_id, patient_user_id) VALUES
+  ('psi', '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000f1')$$, 'prontuário criado sem ser psicólogo');
+SELECT pg_temp.login(:adm);
+SELECT admin_set_role(:ana, 'psicologo'), admin_set_role(:mal, 'psicologo');
+SELECT pg_temp.login(:ana);
 INSERT INTO psychology_processes (id, professional_user_id, patient_user_id) VALUES ('psi', :ana, :p);
 SELECT pg_temp.login(:mal);
 SELECT pg_temp.denied($$INSERT INTO professional_assisted_links (professional_user_id, assisted_person_id, created_by)
@@ -98,8 +104,6 @@ RESET ROLE;
 SET ROLE authenticated;
 SELECT pg_temp.denied('DELETE FROM audit_events', 'apagar a auditoria do app');
 RESET ROLE;
-<<<<<<< Updated upstream
-=======
 
 -- Perfis de acesso: pedido, aprovação, recusa e limites de cada administrador.
 \set psi '''00000000-0000-0000-0000-0000000000a1'''
@@ -238,4 +242,3 @@ SET ROLE anon;
 SELECT pg_temp.eq((SELECT count(*) FROM module_access), 1::bigint, 'visitante sem login lê a lista de módulos');
 SELECT pg_temp.denied('SELECT * FROM admin_list_users()', 'listar usuários sem login');
 RESET ROLE;
->>>>>>> Stashed changes

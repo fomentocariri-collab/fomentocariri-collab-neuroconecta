@@ -20,11 +20,10 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
-  EyeOff,
   Sparkles,
   ShieldCheck
 } from "lucide-react";
-import { UserProfile } from "../types";
+import { useAccess } from "../contexts/AccessContext";
 import { NavTab } from "./Navbar";
 
 export interface NavGroup {
@@ -34,21 +33,16 @@ export interface NavGroup {
     label: string;
     icon: React.ElementType;
     description: string;
-    roles?: string[];
-    adminOnly?: boolean;
-    badge?: string;
   }[];
 }
 
 interface SidebarProps {
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
-  userProfile: UserProfile;
   isCollapsed: boolean;
   setIsCollapsed: (collapsed: boolean) => void;
   isMobileOpen: boolean;
   setIsMobileOpen: (open: boolean) => void;
-  hiddenModules?: string[];
   isDark?: boolean;
 }
 
@@ -76,11 +70,9 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       {
         id: "musicoterapia",
-        label: "Musicoterapia Clínica",
+        label: "Som & Autorregulação",
         icon: Headphones,
-        description: "Protocolos acústicos e evolução de musicoterapia estruturada",
-        badge: "Especialistas",
-        roles: ["profissional_apoio", "saude_caps", "cuidador_educador", "educador_aee", "superadmin"],
+        description: "Sons e pausas; prontuário de musicoterapia para profissionais",
       },
       {
         id: "sensorial",
@@ -128,14 +120,12 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Histórias & Roteiros",
         icon: BookOpen,
         description: "Histórias sociais, scripts de previsibilidade e biblioteca",
-        roles: ["cuidador_educador", "saude_caps", "superadmin", "pcd"],
       },
       {
         id: "cuidador",
         label: "Cuidadores & Família",
         icon: GraduationCap,
         description: "Rede de apoio, rotinas compartilhadas e diário familiar",
-        roles: ["cuidador_familiar", "cuidador_educador", "saude_caps", "superadmin"],
       },
     ],
   },
@@ -166,20 +156,22 @@ export const NAV_GROUPS: NavGroup[] = [
     title: "Administração & Dados",
     items: [
       {
+        id: "acessos",
+        label: "Usuários & Acessos",
+        icon: ShieldCheck,
+        description: "Aprovação de perfis e módulos de cada um",
+      },
+      {
         id: "supabase",
         label: "Supabase & Auditoria",
         icon: Database,
         description: "Auditoria contínua de eventos, RLS e sincronização",
-        adminOnly: true,
-        roles: ["superadmin"],
       },
       {
         id: "scripts",
         label: "Central de Scripts",
         icon: Terminal,
         description: "Scripts de automação, validação e governança",
-        adminOnly: true,
-        roles: ["superadmin"],
       },
     ],
   },
@@ -188,18 +180,13 @@ export const NAV_GROUPS: NavGroup[] = [
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   setActiveTab,
-  userProfile,
   isCollapsed,
   setIsCollapsed,
   isMobileOpen,
   setIsMobileOpen,
-  hiddenModules = [],
   isDark = true,
 }) => {
-  const isSuperAdmin = 
-    Boolean(userProfile.isSuperAdmin || userProfile.userRole === "superadmin");
-
-  const userRole = userProfile.userRole || "pcd";
+  const { can } = useAccess();
 
   const handleSelectTab = (id: NavTab) => {
     setActiveTab(id);
@@ -217,21 +204,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   // Filter groups and items
-  const filteredGroups = NAV_GROUPS.map((group) => {
-    const visibleItems = group.items.filter((item) => {
-      if (item.adminOnly && !isSuperAdmin) return false;
-      if (!isSuperAdmin && hiddenModules.includes(item.id)) return false;
-      if (item.roles && !isSuperAdmin) {
-        const hasAccess = 
-          item.roles.includes(userRole) ||
-          (!!userProfile.professionalRoleType && item.roles.includes("profissional_apoio")) ||
-          (userProfile.caregiverMode && item.roles.includes("cuidador_familiar"));
-        if (!hasAccess) return false;
-      }
-      return true;
-    });
-    return { ...group, items: visibleItems };
-  }).filter((group) => group.items.length > 0);
+  const filteredGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => can(item.id)),
+  })).filter((group) => group.items.length > 0);
 
   return (
     <>
@@ -295,7 +271,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
-                  const isHidden = hiddenModules.includes(item.id);
 
                   return (
                     <button
@@ -334,13 +309,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       >
                         {item.label}
                       </span>
-
-                      {/* Hidden Module Indicator for Admin */}
-                      {isSuperAdmin && isHidden && (
-                        <span title="Módulo invisível para usuários padrão" className="ml-auto flex-shrink-0">
-                          <EyeOff className="w-3.5 h-3.5 text-rose-400" />
-                        </span>
-                      )}
 
                       {/* Floating Tooltip for Desktop Collapsed State */}
                       {isCollapsed && (

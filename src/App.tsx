@@ -22,12 +22,14 @@ import { CrisisModal } from "./components/CrisisModal";
 import { UserProfileModal } from "./components/UserProfileModal";
 import { AuthModal } from "./components/AuthModal";
 import { FooterAndContact } from "./components/FooterAndContact";
-import { SuperAdminModuleModal } from "./components/SuperAdminModuleModal";
+import { AccessHub } from "./components/AccessHub";
+import { RoleNotice } from "./components/RoleNotice";
 import { LandingCoverScreen } from "./components/LandingCoverScreen";
 import { ShareManagerModal } from "./components/ShareManagerModal";
 import { FunctionalPlanModal } from "./components/FunctionalPlanModal";
-import { EyeOff, Lock, ArrowLeft } from "lucide-react";
+import { Lock } from "lucide-react";
 import { UserProfile } from "./types";
+import { useAccess } from "./contexts/AccessContext";
 import { useCurrentUser } from "./contexts/AuthContext";
 
 export default function App() {
@@ -35,12 +37,13 @@ export default function App() {
 
   const { 
     userProfile, 
-    user, 
     isAuthenticated, 
-    isSuperAdmin, 
     updateProfile, 
     signOut,
   } = useCurrentUser();
+
+  const { role, can, home } = useAccess();
+  const goHome = () => setActiveTab(home as NavTab);
 
   // Sidebar responsive & collapse state
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -54,18 +57,15 @@ export default function App() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isExploringAsGuest, setIsExploringAsGuest] = useState(false);
 
-  // Protect against access to frozen modules (Caps and RH)
+  // Ao entrar, sair ou mudar de perfil, começa na tela inicial daquele perfil.
   useEffect(() => {
-    if (activeTab === "rh" || activeTab === "caps") {
-      setActiveTab("chat");
-    }
-  }, [activeTab]);
+    setActiveTab(home as NavTab);
+  }, [role]);
 
   // Modals state
   const [isCrisisOpen, setIsCrisisOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [isModuleAdminOpen, setIsModuleAdminOpen] = useState(false);
   const [isShareManagerOpen, setIsShareManagerOpen] = useState(false);
   const [isFunctionalPlanOpen, setIsFunctionalPlanOpen] = useState(false);
   const [chatInitialPrompt, setChatInitialPrompt] = useState<{ prompt: string; role?: any } | null>(null);
@@ -77,61 +77,19 @@ export default function App() {
     setActiveTab("chat");
   };
 
-  // Hidden modules state for Superadmin control
-  const [hiddenModules, setHiddenModules] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem("neuroconecta_hidden_modules");
-      if (stored) return JSON.parse(stored);
-    } catch (e) {
-      console.error(e);
-    }
-    return [];
-  });
-
-  const handleToggleModule = (tabId: string) => {
-    setHiddenModules((prev) => {
-      const updated = prev.includes(tabId) ? prev.filter((id) => id !== tabId) : [...prev, tabId];
-      try {
-        localStorage.setItem("neuroconecta_hidden_modules", JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
-      return updated;
-    });
-  };
-
-  const handleResetHiddenModules = () => {
-    setHiddenModules([]);
-    try {
-      localStorage.setItem("neuroconecta_hidden_modules", JSON.stringify([]));
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
   // Profile save handler (updates AuthContext, local storage, and Supabase public.profiles)
   const handleSaveProfile = async (updated: UserProfile) => {
     await updateProfile(updated);
   };
 
-  const handleLoginSuccess = (profile: UserProfile) => {
+  const handleLoginSuccess = () => {
     setIsAuthOpen(false);
     setIsExploringAsGuest(false);
-
-    // Intuitively route user upon login
-    if (profile.isSuperAdmin || profile.userRole === "superadmin") {
-      setActiveTab("chat");
-    } else if (profile.professionalRoleType === "educador" || profile.userRole === "cuidador_educador") {
-      setActiveTab("educacao");
-    } else {
-      setActiveTab("chat");
-    }
   };
 
   const handleLogout = async () => {
     if (!(await signOut())) return;
     setIsExploringAsGuest(false);
-    setActiveTab("chat");
   };
 
   const toggleLowStimMode = () => {
@@ -162,8 +120,6 @@ export default function App() {
     );
   }
 
-  const isCurrentTabHidden = !isSuperAdmin && hiddenModules.includes(activeTab);
-
   return (
     <div
       className={`min-h-screen font-sans transition-colors duration-300 flex flex-col ${
@@ -182,8 +138,6 @@ export default function App() {
           onOpenProfile={() => setIsProfileOpen(true)}
           onOpenAuth={() => setIsAuthOpen(true)}
           toggleLowStimMode={toggleLowStimMode}
-          hiddenModules={hiddenModules}
-          onOpenModuleAdmin={() => setIsModuleAdminOpen(true)}
           onOpenShareManager={() => setIsShareManagerOpen(true)}
           onOpenFunctionalPlan={() => setIsFunctionalPlanOpen(true)}
           isSidebarCollapsed={isSidebarCollapsed}
@@ -207,12 +161,10 @@ export default function App() {
           <Sidebar
             activeTab={activeTab}
             setActiveTab={setActiveTab}
-            userProfile={userProfile}
             isCollapsed={isSidebarCollapsed}
             setIsCollapsed={setIsSidebarCollapsed}
             isMobileOpen={isMobileSidebarOpen}
             setIsMobileOpen={setIsMobileSidebarOpen}
-            hiddenModules={hiddenModules}
             isDark={userProfile.lowStimulationMode}
           />
         </div>
@@ -241,22 +193,24 @@ export default function App() {
             </div>
           )}
 
+          <RoleNotice />
+
           {/* Module View Content */}
           <div className="flex-1 p-3 sm:p-6">
-            {isCurrentTabHidden ? (
+            {!can(activeTab) ? (
               <div className="max-w-md mx-auto my-16 p-8 bg-slate-900 border border-slate-800 rounded-3xl text-center space-y-4 text-slate-300 shadow-xl">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-950 border border-rose-800 flex items-center justify-center text-rose-400">
-                  <EyeOff className="w-6 h-6" />
-                </div>
-                <h3 className="text-xl font-bold text-white">Módulo Temporariamente Oculto</h3>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Este módulo foi pausado ou ocultado pelo Administrador do Sistema. Entre em contato com a gestão técnica para mais informações.
+                <Lock className="w-8 h-8 mx-auto text-slate-400" />
+                <h3 className="text-xl font-bold text-white">Módulo fora do seu perfil</h3>
+                <p className="text-xs leading-relaxed">
+                  {isAuthenticated
+                    ? "Se você precisa dele, peça a um administrador ou confira o perfil escolhido em Meu Perfil."
+                    : "Entre ou crie uma conta para usar este módulo e guardar seus registros."}
                 </p>
                 <button
-                  onClick={() => setActiveTab("chat")}
+                  onClick={isAuthenticated ? goHome : () => setIsAuthOpen(true)}
                   className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl transition shadow"
                 >
-                  Voltar ao Assistente IA
+                  {isAuthenticated ? "Voltar ao início" : "Entrar ou criar conta"}
                 </button>
               </div>
             ) : (
@@ -309,19 +263,7 @@ export default function App() {
                 {activeTab === "atividade" && (
                   <AccessibleActivityPlanner isDark={userProfile.lowStimulationMode} />
                 )}
-                {activeTab === "educacao" && (
-                  (isSuperAdmin || userProfile.userRole === "cuidador_educador" || userProfile.professionalRoleType === "educador" || userProfile.userRole === "pcd") ? (
-                    <EducationHub />
-                  ) : (
-                    <div className="max-w-md mx-auto my-12 p-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-3 text-slate-300">
-                      <h3 className="text-lg font-bold text-slate-100">Biblioteca de Histórias & Roteiros</h3>
-                      <p className="text-xs">Módulo reservado a educadores, pessoas cadastradas e acompanhantes.</p>
-                      <button onClick={() => setActiveTab("chat")} className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl transition">
-                        Voltar ao Copiloto IA
-                      </button>
-                    </div>
-                  )
-                )}
+                {activeTab === "educacao" && <EducationHub />}
                 {activeTab === "cuidador" && (
                   <CaregiverHub
                     currentSupportLevel={userProfile.supportLevel}
@@ -352,66 +294,9 @@ export default function App() {
                 )}
 
                 {/* Administração & Dados */}
-                {activeTab === "supabase" && (
-                  isSuperAdmin ? (
-                    <SupabaseHub />
-                  ) : (
-                    <div className="max-w-md mx-auto my-12 p-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-3 text-slate-300">
-                      <h3 className="text-lg font-bold text-slate-100">Acesso Restrito ao Superadmin</h3>
-                      <p className="text-xs">O módulo do Banco de Dados Supabase está restrito para administradores técnicos.</p>
-                      <button onClick={() => setActiveTab("chat")} className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl transition">
-                        Voltar ao Assistente IA
-                      </button>
-                    </div>
-                  )
-                )}
-                {activeTab === "scripts" && (
-                  isSuperAdmin ? (
-                    <ScriptsHub />
-                  ) : (
-                    <div className="max-w-md mx-auto my-12 p-6 bg-slate-900 border border-slate-800 rounded-2xl text-center space-y-3 text-slate-300">
-                      <h3 className="text-lg font-bold text-slate-100">Acesso Restrito ao Superadmin</h3>
-                      <p className="text-xs">A Central de Scripts e Automação de Deploy é restrita para administradores e equipe técnica.</p>
-                      <button onClick={() => setActiveTab("chat")} className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold rounded-xl transition">
-                        Voltar ao Assistente IA
-                      </button>
-                    </div>
-                  )
-                )}
-
-                {/* Frozen Modules Notices */}
-                {activeTab === "caps" && (
-                  <div className="max-w-md mx-auto my-16 p-8 bg-slate-900 border border-slate-800 rounded-3xl text-center space-y-4 shadow-xl">
-                    <div className="w-12 h-12 mx-auto rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400">
-                      <Lock className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1">
-                      <h3 className="text-lg font-bold text-slate-100">Módulo Clínico CAPS Congelado</h3>
-                      <p className="text-xs text-slate-400 leading-relaxed">
-                        Este módulo foi congelado para priorizar ferramentas de apoio funcional à rotina, autorregulação e comunicação do usuário.
-                      </p>
-                    </div>
-                    <button onClick={() => setActiveTab("chat")} className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl transition shadow-md">
-                      Ir para o Copiloto IA
-                    </button>
-                  </div>
-                )}
-                {activeTab === "rh" && (
-                  <div className="max-w-md mx-auto my-16 p-8 bg-slate-900 border border-slate-800 rounded-3xl text-center space-y-4 shadow-xl">
-                    <div className="w-12 h-12 mx-auto rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400">
-                      <Lock className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1">
-                      <h3 className="text-lg font-bold text-slate-100">Módulo RH Corporativo Congelado</h3>
-                      <p className="text-xs text-slate-400 leading-relaxed">
-                        Este módulo foi congelado para priorizar inclusão, previsibilidade e tecnologia assistiva.
-                      </p>
-                    </div>
-                    <button onClick={() => setActiveTab("chat")} className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl transition shadow-md">
-                      Ir para o Copiloto IA
-                    </button>
-                  </div>
-                )}
+                {activeTab === "acessos" && <AccessHub />}
+                {activeTab === "supabase" && <SupabaseHub />}
+                {activeTab === "scripts" && <ScriptsHub />}
               </>
             )}
           </div>
@@ -432,12 +317,14 @@ export default function App() {
       />
 
       {/* User Profile Modal */}
-      <UserProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        userProfile={userProfile}
-        onSaveProfile={handleSaveProfile}
-      />
+      {isProfileOpen && (
+        <UserProfileModal
+          isOpen
+          onClose={() => setIsProfileOpen(false)}
+          userProfile={userProfile}
+          onSaveProfile={handleSaveProfile}
+        />
+      )}
 
       {/* Interactive Account & LGPD Auth Modal */}
       <AuthModal
@@ -447,15 +334,6 @@ export default function App() {
         onLoginSuccess={handleLoginSuccess}
         onLogout={handleLogout}
         isDark={userProfile.lowStimulationMode}
-      />
-
-      {/* Superadmin Module Visibility Modal */}
-      <SuperAdminModuleModal
-        isOpen={isModuleAdminOpen}
-        onClose={() => setIsModuleAdminOpen(false)}
-        hiddenModules={hiddenModules}
-        onToggleModule={handleToggleModule}
-        onResetAll={handleResetHiddenModules}
       />
 
       {/* Share Grants & Privacy Manager Modal */}

@@ -3,6 +3,7 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import securityMigration from "../../supabase/migrations/20261228120000_seguranca.sql?raw";
 import serverRecordsMigration from "../../supabase/migrations/20261228160000_registros_servidor.sql?raw";
 import apiGrantsMigration from "../../supabase/migrations/20261228170000_permissoes_api.sql?raw";
+import accessProfilesMigration from "../../supabase/migrations/20261228190000_perfis_de_acesso.sql?raw";
 
 export interface SupabaseConfig {
   url: string;
@@ -531,4 +532,4 @@ WITH CHECK (
 `;
 
 /** Esquema base seguido da migração de segurança, para que copiar o script nunca reabra as falhas. */
-export const SUPABASE_SQL_SCHEMA = `${BASE_SQL_SCHEMA}\n${securityMigration}\n${serverRecordsMigration}\n${apiGrantsMigration}`;
+export const SUPABASE_SQL_SCHEMA = `${BASE_SQL_SCHEMA}\n${securityMigration}\n${serverRecordsMigration}\n${apiGrantsMigration}\n${accessProfilesMigration}`;

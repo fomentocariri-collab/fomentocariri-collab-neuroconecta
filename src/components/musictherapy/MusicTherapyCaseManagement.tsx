@@ -22,9 +22,6 @@ import {
   MusicotherapistQualification 
 } from "../../types/musicotherapy";
 import { musicotherapyService } from "../../services/musicotherapyService";
-<<<<<<< Updated upstream
-import { auditService } from "../../services/auditService";
-=======
 import { notifyNotSaved } from "../../utils/saveNotice";
 import { useCurrentUser } from "../../contexts/AuthContext";
 import { localDate } from "../../data/musicTherapyData";
@@ -39,7 +36,6 @@ const ORIGIN_LABELS: Record<MusicotherapyIndication["origin"], string> = {
   demanda_espontanea: "Demanda Espontânea da Família",
   outro: "Outro",
 };
->>>>>>> Stashed changes
 
 interface MusicTherapyCaseManagementProps {
   cases: MusicotherapyCase[];
@@ -198,22 +194,6 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
     });
   };
 
-<<<<<<< Updated upstream
-    try {
-      await musicotherapyService.saveCase(newCase);
-    } catch {
-      // Salva localmente se offline
-    }
-
-    const nextList = [newCase, ...cases];
-    setCases(nextList);
-    localStorage.setItem("neuroconecta_mt_cases", JSON.stringify(nextList));
-    onSelectCase(newCase);
-    setShowNewCaseModal(false);
-    setPatientName("");
-    setFeedbackMessage(`Prontuário de Musicoterapia criado para ${newCase.patient_name}`);
-    setTimeout(() => setFeedbackMessage(null), 3000);
-=======
   const handleSaveQualification = (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -230,7 +210,6 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
       setShowQualificationModal(false);
       say("Habilitação gravada no banco.");
     });
->>>>>>> Stashed changes
   };
 
   return (

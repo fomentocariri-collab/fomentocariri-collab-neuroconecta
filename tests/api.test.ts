@@ -5,7 +5,7 @@ import type { Env } from "../worker/env";
 import { handleRequest, type Dependencies } from "../worker/index";
 import { DuplicateError, subjectKey, type AuditEvent, type RecordStore } from "../worker/records";
 
-const actor = (id: string, declaredRole = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, declaredRole });
+const actor = (id: string, role = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, role });
 const people: Record<string, Actor> = {
   ana: actor("ana"),
   escola: actor("escola", "cuidador_educador"),

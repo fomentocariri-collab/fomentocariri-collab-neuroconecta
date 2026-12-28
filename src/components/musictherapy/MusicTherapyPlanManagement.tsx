@@ -21,13 +21,10 @@ import {
   GoalDomainKey
 } from "../../types/musicotherapy";
 import { musicotherapyService } from "../../services/musicotherapyService";
-<<<<<<< Updated upstream
-=======
 import { useClinicalData } from "../../hooks/useClinicalData";
 import { localDate } from "../../data/musicTherapyData";
 import { notifyNotSaved } from "../../utils/saveNotice";
 import { ClinicalLoadGate } from "./ClinicalLoadGate";
->>>>>>> Stashed changes
 
 interface MusicTherapyPlanManagementProps {
   currentCase: MusicotherapyCase;
@@ -138,18 +135,6 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
 
     setSaving(true);
     try {
-<<<<<<< Updated upstream
-      localStorage.setItem(`neuroconecta_mt_goals_${currentCase.id}`, JSON.stringify(next));
-      await musicotherapyService.saveGoal(newGoal, currentCase.professional_id);
-    } catch {}
-
-    setShowNewGoalModal(false);
-    setGoalDescription("");
-    setGoalBaseline("");
-    setGoalTarget("");
-    setFeedback("Nova meta terapêutica adicionada ao plano.");
-    setTimeout(() => setFeedback(null), 3000);
-=======
       // Toda meta pertence a um plano; o primeiro é aberto junto com a primeira meta.
       const owner = plan ?? (await savePlan());
       const saved = await musicotherapyService.saveGoal({
@@ -177,7 +162,6 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
     } finally {
       setSaving(false);
     }
->>>>>>> Stashed changes
   };
 
   const handleToggleGoalStatus = async (goal: MusicotherapyGoal) => {
@@ -186,14 +170,6 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
       goal.status === "partially_achieved" ? "achieved" : "active";
     setSaving(true);
     try {
-<<<<<<< Updated upstream
-      localStorage.setItem(`neuroconecta_mt_goals_${currentCase.id}`, JSON.stringify(next));
-      const targetGoal = next.find(g => g.id === goalId);
-      if (targetGoal) {
-        await musicotherapyService.saveGoal(targetGoal, currentCase.professional_id);
-      }
-    } catch {}
-=======
       const saved = await musicotherapyService.saveGoal({ ...goal, status });
       setData((prev) => ({ ...prev, goals: prev.goals.map((g) => (g.id === saved.id ? saved : g)) }));
     } catch (e) {
@@ -201,7 +177,6 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
     } finally {
       setSaving(false);
     }
->>>>>>> Stashed changes
   };
 
   return (

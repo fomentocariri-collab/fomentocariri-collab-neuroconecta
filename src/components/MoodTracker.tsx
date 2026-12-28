@@ -134,7 +134,11 @@ export const MoodTracker: React.FC<MoodTrackerProps> = ({
       createdAt: now.toISOString(),
     };
 
-    await Lote1Api.createDiaryEntry(newEntry, profile);
+    try {
+      await Lote1Api.createDiaryEntry(newEntry, profile);
+    } catch {
+      return; // o aviso já está na tela e o texto digitado continua no formulário
+    }
     setNotes("");
     setSelectedTriggers([]);
     await fetchLogs();

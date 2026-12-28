@@ -1,5 +1,6 @@
 import React from "react";
 import { User, Users, ArrowRightLeft, ShieldCheck, Sparkles, AlertCircle } from "lucide-react";
+import { useAccess } from "../../contexts/AccessContext";
 import { AssistedUserSummary, PlannerMode } from "../../types";
 
 interface PlannerHeaderProps {
@@ -17,6 +18,11 @@ export const PlannerHeader: React.FC<PlannerHeaderProps> = ({
   onSelectPlannerMode,
   isDark = true,
 }) => {
+  const { can } = useAccess();
+  const modes = (["escolar", "psicopedagogia", "psicologia", "aee"] as PlannerMode[]).filter(
+    (mode) => mode !== "psicologia" || can("psicologia")
+  );
+
   const getModeLabel = (mode: PlannerMode) => {
     switch (mode) {
       case "escolar":
@@ -117,7 +123,7 @@ export const PlannerHeader: React.FC<PlannerHeaderProps> = ({
 
       {/* Seletor de Modo Profissional (Linguagem, limites e templates próprios) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-        {(["escolar", "psicopedagogia", "psicologia", "aee"] as PlannerMode[]).map((mode) => {
+        {modes.map((mode) => {
           const info = getModeLabel(mode);
           const isSelected = plannerMode === mode;
           return (

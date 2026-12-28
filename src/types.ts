@@ -27,6 +27,10 @@ export type UserRole =
   | "profissional_saude"
   | "saude_caps" 
   | "rh_gestor" 
+  | "psicologo"
+  | "cuidador"
+  | "visitante"
+  | "admin"
   | "superadmin";
 
 export type ProfessionalRoleType = "educador" | "terapeuta" | "psicologo" | "medico" | "enfermeiro" | "perito" | "rh" | "pcd";
@@ -38,6 +42,8 @@ export interface UserProfile {
   pronouns: string;
   birthDate?: string; // YYYY-MM-DD
   userRole?: UserRole;
+  /** Perfil pedido que ainda espera a aprovação de um administrador. */
+  requestedRole?: UserRole;
   professionalRoleType?: ProfessionalRoleType;
   professionalRegisterNumber?: string; // e.g. CRM/SP 123456, COREN/RJ 654321, CRA/BR 98765, MEC/PE 45678, CIPTEA 001/2026
   cipteaNumber?: string;

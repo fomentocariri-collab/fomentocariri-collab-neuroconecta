@@ -8,6 +8,7 @@ import {
   SchoolFamilyMessage,
   UserProfile,
 } from "../types";
+import { notifyNotSaved, notifyStaleRead } from "../utils/saveNotice";
 
 /** A identidade vai no token; o servidor ignora qualquer id ou papel declarado pelo navegador. */
 export async function authHeaders(): Promise<Record<string, string>> {
@@ -16,11 +17,13 @@ export async function authHeaders(): Promise<Record<string, string>> {
   return { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 }
 
-/** Com sessão no servidor, permissão só muda se ele confirmar: fingir sucesso deixaria o acesso aberto. */
+/** Com sessão, só vale o que o servidor confirmar: fingir sucesso perderia o registro ou deixaria um acesso aberto. */
 async function confirmOnServer(path: string, init: RequestInit): Promise<Response | null> {
   const headers = await authHeaders();
-  if (!headers.Authorization) return null; // conta local: não há acesso remoto a mudar
-  const res = await fetch(path, { ...init, headers });
+  if (!headers.Authorization) return null; // conta local: não há servidor a confirmar
+  const res = await fetch(path, { ...init, headers }).catch(() => {
+    throw new Error("Sem conexão com o servidor.");
+  });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || "O servidor não confirmou a alteração.");
@@ -28,20 +31,39 @@ async function confirmOnServer(path: string, init: RequestInit): Promise<Respons
   return res;
 }
 
+/** Grava no servidor e avisa na tela se falhar. O erro segue para o formulário não apagar o que foi digitado. */
+async function saveOnServer(what: string, path: string, method: "POST" | "PUT", payload: unknown): Promise<any | null> {
+  try {
+    const res = await confirmOnServer(path, { method, body: JSON.stringify(payload) });
+    return res ? await res.json() : null;
+  } catch (e) {
+    notifyNotSaved(what, `${e instanceof Error ? e.message : ""} O que você escreveu continua na tela; tente de novo.`.trim());
+    throw e;
+  }
+}
+
+/** Lê do servidor. null: use a cópia do aparelho. failed diz se a leitura falhou com a pessoa logada. */
+async function readFromServer(what: string, path: string): Promise<{ data: any | null; failed: boolean }> {
+  const headers = await authHeaders();
+  if (!headers.Authorization) return { data: null, failed: false };
+  try {
+    const res = await fetch(path, { headers });
+    if (res.ok) return { data: await res.json(), failed: false };
+    if (res.status === 403) return { data: null, failed: false }; // sem permissão não é falha
+  } catch (e) {
+    console.warn(`Falha ao ler ${path}:`, e);
+  }
+  notifyStaleRead(what);
+  return { data: null, failed: true };
+}
+
 export const Lote1Api = {
   // --- SHARE GRANTS ---
   async getShareGrants(subjectId: string, profile: UserProfile): Promise<ShareGrant[]> {
-    try {
-      const res = await fetch(`/api/share-grants?subjectId=${encodeURIComponent(subjectId)}`, {
-        headers: await authHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(`neuroconecta_grants_${subjectId}`, JSON.stringify(data.grants));
-        return data.grants;
-      }
-    } catch (e) {
-      console.warn("Offline/Fallback ao buscar share grants:", e);
+    const { data } = await readFromServer("Compartilhamentos", `/api/share-grants?subjectId=${encodeURIComponent(subjectId)}`);
+    if (data) {
+      localStorage.setItem(`neuroconecta_grants_${subjectId}`, JSON.stringify(data.grants));
+      return data.grants;
     }
     const cached = localStorage.getItem(`neuroconecta_grants_${subjectId}`);
     return cached ? JSON.parse(cached) : [];
@@ -80,17 +102,10 @@ export const Lote1Api = {
     subjectId: string,
     profile: UserProfile
   ): Promise<{ entries: ExtendedMoodLogEntry[]; deniedPersonalEntriesCount: number }> {
-    try {
-      const res = await fetch(`/api/diary/entries?subjectId=${encodeURIComponent(subjectId)}`, {
-        headers: await authHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(`neuroconecta_diary_${subjectId}`, JSON.stringify(data.entries));
-        return data;
-      }
-    } catch (e) {
-      console.warn("Offline/Fallback ao buscar diary entries:", e);
+    const { data } = await readFromServer("Diário", `/api/diary/entries?subjectId=${encodeURIComponent(subjectId)}`);
+    if (data) {
+      localStorage.setItem(`neuroconecta_diary_${subjectId}`, JSON.stringify(data.entries));
+      return data;
     }
     // Fallback local com migração suave dos logs legados caso não existam
     const cached = localStorage.getItem(`neuroconecta_diary_${subjectId}`);
@@ -121,19 +136,8 @@ export const Lote1Api = {
   },
 
   async createDiaryEntry(entry: ExtendedMoodLogEntry, profile: UserProfile): Promise<ExtendedMoodLogEntry> {
-    try {
-      const res = await fetch("/api/diary/entries", {
-        method: "POST",
-        headers: await authHeaders(),
-        body: JSON.stringify(entry),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.entry;
-      }
-    } catch (e) {
-      console.warn("Fallback ao criar diary entry:", e);
-    }
+    const saved = await saveOnServer("Registro do diário", "/api/diary/entries", "POST", entry);
+    if (saved) return saved.entry;
     // Fallback local
     const fallback: ExtendedMoodLogEntry = {
       ...entry,
@@ -167,17 +171,10 @@ export const Lote1Api = {
 
   // --- SENSORY RECORDS ---
   async getSensoryRecords(subjectId: string, profile: UserProfile): Promise<SensoryCheckinRecord[]> {
-    try {
-      const res = await fetch(`/api/sensory/records?subjectId=${encodeURIComponent(subjectId)}`, {
-        headers: await authHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(`neuroconecta_sensory_${subjectId}`, JSON.stringify(data.records));
-        return data.records;
-      }
-    } catch (e) {
-      console.warn("Offline/Fallback ao buscar sensory records:", e);
+    const { data } = await readFromServer("Registros sensoriais", `/api/sensory/records?subjectId=${encodeURIComponent(subjectId)}`);
+    if (data) {
+      localStorage.setItem(`neuroconecta_sensory_${subjectId}`, JSON.stringify(data.records));
+      return data.records;
     }
     const cached = localStorage.getItem(`neuroconecta_sensory_${subjectId}`);
     return cached ? JSON.parse(cached) : [];
@@ -187,19 +184,8 @@ export const Lote1Api = {
     record: SensoryCheckinRecord,
     profile: UserProfile
   ): Promise<SensoryCheckinRecord> {
-    try {
-      const res = await fetch("/api/sensory/records", {
-        method: "POST",
-        headers: await authHeaders(),
-        body: JSON.stringify(record),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.record;
-      }
-    } catch (e) {
-      console.warn("Fallback ao criar sensory record:", e);
-    }
+    const saved = await saveOnServer("Registro sensorial", "/api/sensory/records", "POST", record);
+    if (saved) return saved.record;
     const fallback: SensoryCheckinRecord = {
       ...record,
       id: record.id || `sensory-local-${Date.now()}`,
@@ -216,20 +202,15 @@ export const Lote1Api = {
 
   // --- FUNCTIONAL SUPPORT PLAN ---
   async getFunctionalPlan(subjectId: string, profile: UserProfile): Promise<FunctionalSupportPlan> {
-    try {
-      const res = await fetch(`/api/functional-plan/${encodeURIComponent(subjectId)}`, {
-        headers: await authHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(`neuroconecta_plan_${subjectId}`, JSON.stringify(data.plan));
-        return data.plan;
-      }
-    } catch (e) {
-      console.warn("Offline/Fallback ao buscar plano funcional:", e);
+    const { data, failed } = await readFromServer("Plano de apoio", `/api/functional-plan/${encodeURIComponent(subjectId)}`);
+    if (data) {
+      localStorage.setItem(`neuroconecta_plan_${subjectId}`, JSON.stringify(data.plan));
+      return data.plan;
     }
     const cached = localStorage.getItem(`neuroconecta_plan_${subjectId}`);
     if (cached) return JSON.parse(cached);
+    // Mostrar o modelo em branco aqui faria a pessoa salvá-lo por cima do plano verdadeiro.
+    if (failed) throw new Error("Não foi possível ler o plano de apoio.");
 
     // Fallback padrão neuroafirmativo
     return {
@@ -276,19 +257,8 @@ export const Lote1Api = {
     plan: FunctionalSupportPlan,
     profile: UserProfile
   ): Promise<FunctionalSupportPlan> {
-    try {
-      const res = await fetch(`/api/functional-plan/${encodeURIComponent(plan.subjectId)}`, {
-        method: "PUT",
-        headers: await authHeaders(),
-        body: JSON.stringify(plan),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.plan;
-      }
-    } catch (e) {
-      console.warn("Fallback ao salvar plano funcional:", e);
-    }
+    const saved = await saveOnServer("Plano de apoio", `/api/functional-plan/${encodeURIComponent(plan.subjectId)}`, "PUT", plan);
+    if (saved) return saved.plan;
     const updated: FunctionalSupportPlan = {
       ...plan,
       version: (plan.version || 1) + 1,
@@ -301,17 +271,10 @@ export const Lote1Api = {
 
   // --- PEI DRAFT VERSIONS ---
   async getPeiVersions(subjectId: string, profile: UserProfile): Promise<PeiDraftVersion[]> {
-    try {
-      const res = await fetch(`/api/pei/versions/${encodeURIComponent(subjectId)}`, {
-        headers: await authHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(`neuroconecta_pei_${subjectId}`, JSON.stringify(data.versions));
-        return data.versions;
-      }
-    } catch (e) {
-      console.warn("Offline/Fallback ao buscar versões do PEI:", e);
+    const { data } = await readFromServer("Versões do PEI", `/api/pei/versions/${encodeURIComponent(subjectId)}`);
+    if (data) {
+      localStorage.setItem(`neuroconecta_pei_${subjectId}`, JSON.stringify(data.versions));
+      return data.versions;
     }
     const cached = localStorage.getItem(`neuroconecta_pei_${subjectId}`);
     return cached ? JSON.parse(cached) : [];
@@ -321,19 +284,8 @@ export const Lote1Api = {
     draft: Omit<PeiDraftVersion, "id" | "version" | "createdAt">,
     profile: UserProfile
   ): Promise<PeiDraftVersion> {
-    try {
-      const res = await fetch("/api/pei/versions", {
-        method: "POST",
-        headers: await authHeaders(),
-        body: JSON.stringify(draft),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.version;
-      }
-    } catch (e) {
-      console.warn("Fallback ao criar versão do PEI:", e);
-    }
+    const saved = await saveOnServer("Versão do PEI", "/api/pei/versions", "POST", draft);
+    if (saved) return saved.version;
     const cached = await this.getPeiVersions(draft.subjectId, profile);
     const nextVer = cached.length > 0 ? Math.max(...cached.map((p) => p.version)) + 1 : 1;
     const fallback: PeiDraftVersion = {
@@ -349,17 +301,10 @@ export const Lote1Api = {
 
   // --- SCHOOL-FAMILY MESSAGES ---
   async getSchoolFamilyMessages(subjectId: string, profile: UserProfile): Promise<SchoolFamilyMessage[]> {
-    try {
-      const res = await fetch(`/api/school-family-comm/${encodeURIComponent(subjectId)}`, {
-        headers: await authHeaders(),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(`neuroconecta_school_comm_${subjectId}`, JSON.stringify(data.messages));
-        return data.messages;
-      }
-    } catch (e) {
-      console.warn("Offline/Fallback ao buscar mensagens escola-família:", e);
+    const { data } = await readFromServer("Recados escola-família", `/api/school-family-comm/${encodeURIComponent(subjectId)}`);
+    if (data) {
+      localStorage.setItem(`neuroconecta_school_comm_${subjectId}`, JSON.stringify(data.messages));
+      return data.messages;
     }
     const cached = localStorage.getItem(`neuroconecta_school_comm_${subjectId}`);
     return cached ? JSON.parse(cached) : [];
@@ -369,19 +314,8 @@ export const Lote1Api = {
     msg: Omit<SchoolFamilyMessage, "id" | "createdAt" | "readByOtherContext">,
     profile: UserProfile
   ): Promise<SchoolFamilyMessage> {
-    try {
-      const res = await fetch("/api/school-family-comm", {
-        method: "POST",
-        headers: await authHeaders(),
-        body: JSON.stringify(msg),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.message;
-      }
-    } catch (e) {
-      console.warn("Fallback ao criar mensagem escola-família:", e);
-    }
+    const saved = await saveOnServer("Recado", "/api/school-family-comm", "POST", msg);
+    if (saved) return saved.message;
     const fallback: SchoolFamilyMessage = {
       ...msg,
       id: `msg-local-${Date.now()}`,

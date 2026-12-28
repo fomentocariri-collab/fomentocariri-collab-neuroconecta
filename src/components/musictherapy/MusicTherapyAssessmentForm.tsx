@@ -18,10 +18,7 @@ import {
   CheckSquare,
   Lock
 } from "lucide-react";
-<<<<<<< Updated upstream
-=======
 import { notifyNotSaved } from "../../utils/saveNotice";
->>>>>>> Stashed changes
 import { 
   MusicotherapyCase, 
   MusicotherapyAssessment,
@@ -281,11 +278,6 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
     const editing = isNewMode ? null : selectedAssessment;
     setSaving(true);
     try {
-<<<<<<< Updated upstream
-      await musicotherapyService.saveAssessment(payload);
-    } catch {
-      // Salva localmente se offline
-=======
       const saved = await musicotherapyService.saveAssessment({
         id: editing?.id ?? newId.current,
         case_id: currentCase.id,
@@ -321,7 +313,6 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
       notifyNotSaved("Avaliação de musicoterapia", `${e instanceof Error ? e.message : ""} O que você escreveu continua na tela.`.trim());
     } finally {
       setSaving(false);
->>>>>>> Stashed changes
     }
   };
 
