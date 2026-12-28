@@ -67,5 +67,7 @@ test("popup que cai na página inicial entrega o login ao app só se for a mesma
 
 test("o endereço da Vercel leva ao site oficial", () => {
   const { redirects } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
-  assert.equal(redirects[0].destination, "https://fomentocariri-collab-neuroconecta.fomentocariri.workers.dev/:path*");
+  // Na Vercel, "/:path*" não inclui a página inicial ("/"); "/(.*)" inclui.
+  assert.equal(redirects[0].source, "/(.*)");
+  assert.equal(redirects[0].destination, "https://fomentocariri-collab-neuroconecta.fomentocariri.workers.dev/$1");
 });
