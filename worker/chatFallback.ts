@@ -1,3 +1,5 @@
+import { ASSISTANT_NAME } from "../src/lib/assistant";
+
 /** Resposta pronta, usada quando o Gemini não está configurado ou não responde. */
 export function normalizeSupportContext(rawRole?: string): string {
   if (!rawRole) return "meu_apoio";
@@ -333,7 +335,7 @@ Qual atividade ou período do dia você gostaria de organizar?`;
   }
 
   // Resposta padrão geral acolhedora e neuroafirmativa
-  return `Olá! Sou o copiloto de apoio do **NeuroConecta**.
+  return `Olá! Sou a ${ASSISTANT_NAME}, assistente de IA do **NeuroConecta**.
 
 Recebi sua mensagem sobre "${userMessage.substring(0, 80)}".
 

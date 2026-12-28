@@ -8,6 +8,7 @@ import { chatTextToPlain } from "../lib/chatText";
 import { ChatText } from "./ChatText";
 import { ChatMenu, ChatMenuItem } from "./ChatMenu";
 import { UserProfile, ChatMessage, FocusArea, DiagnosisStatus } from "../types";
+import { ASSISTANT_NAME, failureNotice } from "../lib/assistant";
 
 interface ChatAssistantProps {
   userProfile: UserProfile;
@@ -335,7 +336,7 @@ Posso te apoiar com:
 Qual atividade você gostaria de organizar agora?`;
   }
 
-  return `Olá${name}! Sou o copiloto de apoio do **NeuroConecta**.
+  return `Olá${name}! Sou a ${ASSISTANT_NAME}, assistente de IA do **NeuroConecta**.
 
 Recebi sua mensagem sobre "${userMessage.substring(0, 80)}".
 
@@ -411,7 +412,7 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
       const initialGreeting: ChatMessage = {
         id: "msg-welcome",
         role: "assistant",
-        content: `Olá${realName}! Sou o copiloto de apoio do **NeuroConecta**.
+        content: `Olá${realName}! Sou a ${ASSISTANT_NAME}, assistente de IA do **NeuroConecta**.
 
 Como posso apoiar você hoje?
 
@@ -450,7 +451,7 @@ Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de men
     setIsLoading(true);
 
     let replyText = "";
-    let notice: string | undefined = "A IA não respondeu agora.";
+    let notice: string | undefined = failureNotice();
 
     try {
       const response = await fetch("/api/chat", {
@@ -466,7 +467,7 @@ Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de men
         const data = await response.json();
         if (data && data.reply) {
           replyText = data.reply;
-          if (data.source === "ai") notice = undefined;
+          notice = data.source === "ai" ? undefined : failureNotice(data.reason);
         }
       } else if (response.status === 401) {
         notice = "Entre na sua conta para falar com a IA.";
@@ -525,7 +526,7 @@ Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de men
             <Bot className="w-5 h-5" />
           </div>
           <div className="flex-1 min-w-0">
-            <h2 className={`text-base font-bold leading-tight ${isDark ? "text-slate-100" : "text-slate-900"}`}>Copiloto</h2>
+            <h2 className={`text-base font-bold leading-tight ${isDark ? "text-slate-100" : "text-slate-900"}`}>{ASSISTANT_NAME}</h2>
             <p role="status" className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
               {isLoading ? "digitando..." : "Assistente de IA"}
             </p>
@@ -677,7 +678,7 @@ Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de men
                     ? `rounded-tr-sm ${isDark ? "bg-teal-800 text-white" : "bg-teal-100 text-slate-900"}`
                     : `rounded-tl-sm ${isDark ? "bg-slate-800 text-slate-100" : "bg-white text-slate-900"}`
                 }`}>
-                  <span className="sr-only">{mine ? "Você:" : "Copiloto:"}</span>
+                  <span className="sr-only">{mine ? "Você:" : `${ASSISTANT_NAME}:`}</span>
                   {msg.notice && (
                     <div role="status" className={`flex items-start gap-2 text-sm rounded-xl px-3 py-2 mb-2 ${
                       isDark ? "bg-amber-950/60 text-amber-200" : "bg-amber-50 text-amber-900"
@@ -778,7 +779,7 @@ Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de men
                 handleSendMessage();
               }
             }}
-            aria-label="Mensagem para o Copiloto"
+            aria-label={`Mensagem para a ${ASSISTANT_NAME}`}
             placeholder="Mensagem"
             className={`flex-1 min-w-0 min-h-11 max-h-36 px-4 py-2.5 border rounded-3xl text-base leading-normal resize-none focus:outline-none focus:ring-2 focus:ring-teal-500 ${
               isDark

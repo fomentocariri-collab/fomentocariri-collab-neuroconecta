@@ -15,25 +15,85 @@ export const chatBody = z.object({
   interactionRole: z.string().max(60).optional(),
 });
 
-const MODELS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.1-flash-lite"];
+/** Cada modelo tem cota própria no Google; o plano grátis dá bem mais mensagens por dia aos "lite". */
+const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+/** Um modelo lento não pode segurar a conversa: passa logo para o próximo. */
+const ATTEMPT_MS = 12_000;
+const TOTAL_MS = 35_000;
+const RETRY_WAIT_MS = 1_000;
 
-async function askGemini(apiKey: string, model: string, prompt: string): Promise<string> {
+/** Por que a IA não respondeu. Vai para o app, então nunca leva o texto do erro nem a chave. */
+export type AiFailure = "no_key" | "key" | "location" | "limit" | "overload" | "timeout" | "empty" | "error";
+
+class GeminiError extends Error {
+  constructor(readonly reason: AiFailure, detail: string) {
+    super(detail);
+  }
+}
+
+/** Nestes casos os outros modelos falhariam igual. */
+const SAME_FOR_ALL: AiFailure[] = ["key", "location"];
+/** Nestes casos vale tentar de novo depois de uma pausa. */
+const TRANSIENT: AiFailure[] = ["overload"];
+
+async function failureFrom(res: Response): Promise<GeminiError> {
+  const { error } = (await res.json().catch(() => ({}))) as { error?: { status?: string; message?: string } };
+  const message = error?.message ?? "";
+  let reason: AiFailure = "error";
+  if (/location is not supported/i.test(message)) reason = "location";
+  else if (res.status === 401 || res.status === 403 || /api key/i.test(message)) reason = "key";
+  else if (res.status === 429) reason = "limit";
+  else if (res.status >= 500) reason = "overload";
+  return new GeminiError(reason, `HTTP ${res.status} ${error?.status ?? ""}`.trim());
+}
+
+async function askGemini(apiKey: string, model: string, prompt: string, timeoutMs: number): Promise<string> {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.7 },
+      // "low" responde mais rápido; é aceito pelos três modelos.
+      generationConfig: { thinkingConfig: { thinkingLevel: "low" } },
     }),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw await failureFrom(res);
   const data = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+    candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+    promptFeedback?: { blockReason?: string };
   };
   const parts = data.candidates?.[0]?.content?.parts ?? [];
-  return parts.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+  const reply = parts.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+  if (reply.trim()) return reply;
+  const why = data.promptFeedback?.blockReason ?? data.candidates?.[0]?.finishReason ?? "sem motivo";
+  throw new GeminiError("empty", `resposta vazia (${why})`);
+}
+
+/** Tenta cada modelo e, se algum estava sobrecarregado, faz mais uma rodada só com esses. */
+async function askAnyModel(apiKey: string, prompt: string): Promise<{ reply: string } | { reason: AiFailure }> {
+  const deadline = Date.now() + TOTAL_MS;
+  let models = MODELS;
+  let reason: AiFailure = "error";
+  for (let round = 0; round < 2 && models.length; round++) {
+    if (round > 0) await new Promise((done) => setTimeout(done, RETRY_WAIT_MS + Math.random() * 500));
+    const retry: string[] = [];
+    for (const model of models) {
+      const left = deadline - Date.now();
+      if (left < 1_000) return { reason };
+      try {
+        return { reply: await askGemini(apiKey, model, prompt, Math.min(ATTEMPT_MS, left)) };
+      } catch (err) {
+        reason = err instanceof GeminiError ? err.reason : (err as Error)?.name === "TimeoutError" ? "timeout" : "error";
+        console.warn(`Tentativa com modelo ${model} falhou [${reason}]:`, err instanceof Error ? err.message : err);
+        if (SAME_FOR_ALL.includes(reason)) return { reason };
+        if (TRANSIENT.includes(reason)) retry.push(model);
+      }
+    }
+    models = retry;
+  }
+  return { reason };
 }
 
 export async function handleChat(request: Request, env: Env, actor: Actor): Promise<Response> {
@@ -46,23 +106,18 @@ export async function handleChat(request: Request, env: Env, actor: Actor): Prom
   const { messages, interactionRole } = parsed.data;
   const context = normalizeSupportContext(interactionRole);
 
+  let reason: AiFailure = "no_key";
   if (env.GEMINI_API_KEY) {
     // Nome e diagnóstico não são enviados ao Gemini: só o contexto de apoio e a conversa.
     const history = messages
       .map((m) => `${m.role === "user" ? "Usuário" : "NeuroConecta"}: ${m.content}`)
       .join("\n\n");
     const prompt = `[CONTEXTO DO APOIO SELECIONADO: ${context.toUpperCase()}]\n\n${history}\n\nNeuroConecta:`;
-    for (const model of MODELS) {
-      try {
-        const reply = await askGemini(env.GEMINI_API_KEY, model, prompt);
-        if (reply.trim()) return json({ reply, source: "ai" });
-        console.warn(`Modelo ${model} devolveu resposta vazia.`);
-      } catch (err) {
-        console.warn(`Tentativa com modelo ${model} falhou:`, err instanceof Error ? err.message : err);
-      }
-    }
+    const result = await askAnyModel(env.GEMINI_API_KEY, prompt);
+    if ("reply" in result) return json({ reply: result.reply, source: "ai" });
+    reason = result.reason;
   }
   if (!env.GEMINI_API_KEY) console.warn("GEMINI_API_KEY ausente: o chat está usando só respostas prontas.");
   const lastUserMessage = messages.filter((m) => m.role === "user").at(-1)?.content ?? "";
-  return json({ reply: getFallbackAssistantReply(lastUserMessage, context), source: "ready" });
+  return json({ reply: getFallbackAssistantReply(lastUserMessage, context), source: "ready", reason });
 }

@@ -214,6 +214,36 @@ test("chat exige login, respeita o limite e não envia nome nem diagnóstico ao 
   const ready = await call("ana", "POST", "/api/chat", body);
   assert.match(ready.body.reply, /NeuroConecta/);
   assert.equal(ready.body.source, "ready");
+  assert.equal(ready.body.reason, "no_key");
+});
+
+test("chat insiste em falha passageira e informa o motivo sem expor o erro do Google", async () => {
+  const body = { messages: [{ role: "user", content: "oi" }] };
+  const env: Env = { GEMINI_API_KEY: "chave" };
+  const failure = (status: number, message = "detalhe-interno") => () => Response.json({ error: { status: "X", message } }, { status });
+  const answer = (text: string) => () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }] });
+  const run = async (reply: (n: number) => Response) => {
+    let calls = 0;
+    const fake = mock.method(globalThis, "fetch", async () => reply(++calls));
+    const res = await call("ana", "POST", "/api/chat", body, {}, env);
+    fake.mock.restore();
+    assert.doesNotMatch(JSON.stringify(res.body), /detalhe-interno|chave/);
+    return { calls, source: res.body.source, reason: res.body.reason };
+  };
+
+  // Os três sobrecarregados, e o primeiro volta na segunda rodada.
+  assert.deepEqual(await run((n) => (n <= 3 ? failure(503)() : answer("Olá!")())), { calls: 4, source: "ai", reason: undefined });
+  assert.deepEqual(await run(failure(503)), { calls: 6, source: "ready", reason: "overload" });
+  // Cota esgotada não volta em um segundo: passa para o próximo modelo e não insiste.
+  assert.deepEqual(await run(failure(429)), { calls: 3, source: "ready", reason: "limit" });
+  assert.deepEqual(await run(answer("")), { calls: 3, source: "ready", reason: "empty" });
+  // Modelo lento (tempo esgotado): segue para o próximo.
+  const slow = () => { throw new DOMException("aborted", "TimeoutError"); };
+  assert.deepEqual(await run((n) => (n === 1 ? slow() : answer("Olá!")())), { calls: 2, source: "ai", reason: undefined });
+  assert.deepEqual(await run(slow), { calls: 3, source: "ready", reason: "timeout" });
+  // Chave ou região recusada vale para todos os modelos.
+  assert.deepEqual(await run(failure(400, "User location is not supported for the API use.")), { calls: 1, source: "ready", reason: "location" });
+  assert.deepEqual(await run(failure(400, "API key not valid.")), { calls: 1, source: "ready", reason: "key" });
 });
 
 test("sem Supabase configurado, a API responde 503 e o diagnóstico avisa", async () => {

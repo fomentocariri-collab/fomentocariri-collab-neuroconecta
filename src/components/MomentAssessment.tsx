@@ -20,6 +20,7 @@ import {
   Copy,
   Check
 } from "lucide-react";
+import { ASSISTANT_NAME } from "../lib/assistant";
 
 export interface FunctionalMomentResult {
   id: string;
@@ -649,7 +650,7 @@ Como você pode me apoiar a estruturar meus próximos passos práticos de forma 
                   className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Levar Parecer ao Copiloto IA</span>
+                  <span>Levar Parecer à {ASSISTANT_NAME} (IA)</span>
                 </button>
               )}
             </div>

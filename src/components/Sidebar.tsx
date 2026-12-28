@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useAccess } from "../contexts/AccessContext";
 import { NavTab } from "./Navbar";
+import { ASSISTANT_LABEL } from "../lib/assistant";
 
 export interface NavGroup {
   title: string;
@@ -99,7 +100,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       {
         id: "chat",
-        label: "Assistente IA (Copiloto)",
+        label: ASSISTANT_LABEL,
         icon: Bot,
         description: "Apoio especializado e conversacional neuroafirmativo",
       },

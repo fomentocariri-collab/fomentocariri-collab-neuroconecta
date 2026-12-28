@@ -1,6 +1,7 @@
 import React from "react";
 import { Eye, EyeOff, ShieldCheck, X, Check, Lock, Sparkles } from "lucide-react";
 import { NavTab } from "./Navbar";
+import { ASSISTANT_LABEL } from "../lib/assistant";
 
 interface SuperAdminModuleModalProps {
   isOpen: boolean;
@@ -11,7 +12,7 @@ interface SuperAdminModuleModalProps {
 }
 
 export const MODULE_DEFINITIONS: { id: NavTab; label: string; desc: string; category: string }[] = [
-  { id: "chat", label: "Assistente IA Neuroafirmativo", desc: "Triagem com IA, escuta empática e tira-dúvidas", category: "Geral" },
+  { id: "chat", label: ASSISTANT_LABEL, desc: "Triagem com IA, escuta empática e tira-dúvidas", category: "Geral" },
   { id: "musicoterapia", label: "Som & Autorregulação", desc: "Paisagens sonoras, ruídos confortáveis e pausas sensoriais", category: "Sensorial" },
   { id: "jogos", label: "Jogos Sensoriais & Desafios", desc: "Estímulos visuais, memória, foco e desaceleração", category: "Sensorial" },
   { id: "rotina", label: "Rotina Visual Interativa", desc: "Quadros de apoio visual e transição de tarefas", category: "Organização" },

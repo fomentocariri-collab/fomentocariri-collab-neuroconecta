@@ -11,7 +11,7 @@ const Spans: React.FC<{ spans: ChatSpan[] }> = ({ spans }) => (
   </>
 );
 
-/** Mostra a resposta do copiloto já formatada, sem os símbolos de marcação. */
+/** Mostra a resposta da assistente já formatada, sem os símbolos de marcação. */
 export const ChatText: React.FC<{ content: string }> = ({ content }) => {
   const lines = useMemo(() => parseChatText(content), [content]);
   return (

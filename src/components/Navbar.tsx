@@ -27,6 +27,7 @@ import { useCurrentUser } from "../contexts/AuthContext";
 import { useAccess } from "../contexts/AccessContext";
 import { ROLE_INFO } from "../lib/access";
 import { useFocusTimer } from "../hooks/useFocusTimer";
+import { ASSISTANT_LABEL } from "../lib/assistant";
 
 export type NavTab = 
   | "chat" 
@@ -66,7 +67,7 @@ interface NavbarProps {
 }
 
 const TAB_TITLES: Record<NavTab, { title: string; category: string }> = {
-  chat: { title: "Assistente IA (Copiloto)", category: "Comunicação & Apoio" },
+  chat: { title: ASSISTANT_LABEL, category: "Comunicação & Apoio" },
   rotina: { title: "Rotina Visual", category: "Meu Dia a Dia" },
   humor: { title: "Diário & Humor", category: "Meu Dia a Dia" },
   momento: { title: "Avaliação do Momento", category: "Meu Dia a Dia" },

@@ -1,4 +1,5 @@
 import type { UserProfile } from "../types";
+import { ASSISTANT_LABEL } from "./assistant";
 
 /**
  * Quem vê o quê. A tela segue esta tabela; quem protege os dados é o banco
@@ -70,7 +71,7 @@ export const MODULES: ModuleRule[] = [
   { id: "sensorial", label: "Regulação Sensorial", roles: OPEN },
   { id: "jogos", label: "Jogos & Relaxamento", roles: OPEN },
   { id: "agenda", label: "Agenda & Medicamentos", roles: SIGNED },
-  { id: "chat", label: "Assistente IA (Copiloto)", roles: SIGNED },
+  { id: "chat", label: ASSISTANT_LABEL, roles: SIGNED },
   { id: "comunicacao", label: "Comunicação AAC", roles: OPEN },
   { id: "atividade", label: "Planejador de Atividades", roles: PROFESSIONALS },
   { id: "educacao", label: "Histórias & Roteiros", roles: OPEN },

@@ -1,6 +1,7 @@
 import React from "react";
 import { Lock, LogIn, UserPlus, Heart, Shield, Sparkles, Brain, Stethoscope, Building2, GraduationCap, Users } from "lucide-react";
 import neuroconectaLogo from "../assets/logo";
+import { ASSISTANT_NAME } from "../lib/assistant";
 
 interface LandingCoverScreenProps {
   onOpenAuth: () => void;
@@ -119,7 +120,7 @@ export const LandingCoverScreen: React.FC<LandingCoverScreenProps> = ({
             <div className="text-teal-700 p-2 bg-teal-50 rounded-xl w-fit border border-teal-200">
               <Brain className="w-5 h-5" />
             </div>
-            <h3 className="text-xs font-extrabold text-slate-900">Copiloto IA</h3>
+            <h3 className="text-xs font-extrabold text-slate-900">{ASSISTANT_NAME}, assistente de IA</h3>
             <p className="text-[11px] text-slate-500 font-medium">Organização, comunicação e apoio à autonomia.</p>
           </div>
 
