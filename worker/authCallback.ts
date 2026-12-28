@@ -7,6 +7,7 @@ p{font-size:.875rem;color:#94a3b8;margin:0;line-height:1.5}`;
 /**
  * Retorno do login Google. A janela do app e esta página têm a mesma origem
  * (redirectTo = location.origin + /auth/callback), então a mensagem só vai para ela.
+ * Se quem abriu esta janela foi outro site, o login termina aqui mesmo.
  */
 export function authCallbackPage(): Response {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
@@ -25,7 +26,9 @@ export function authCallbackPage(): Response {
     document.getElementById("title").textContent = "Não foi possível entrar";
     document.getElementById("desc").textContent = error;
   }
-  if (window.opener && !window.opener.closed) {
+  var sameSite = false;
+  try { sameSite = !!window.opener && !window.opener.closed && window.opener.location.origin === location.origin; } catch (e) {}
+  if (sameSite) {
     window.opener.postMessage({ type: "SUPABASE_AUTH_CALLBACK", code: code, error: error }, location.origin);
     if (!error) setTimeout(function () { window.close(); }, 800);
   } else if (code) {

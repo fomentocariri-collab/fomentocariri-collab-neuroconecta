@@ -4,7 +4,7 @@ import { supabase, getSupabaseProjectRef, getSupabaseConfig } from "../lib/supab
 import { UserProfile, UserRole } from "../types";
 import { auditService } from "../services/auditService";
 import { dataSyncService } from "../services/dataSyncService";
-import { readAuthCallback } from "../utils/authCallback";
+import { handOffToOpener, readAuthCallback } from "../utils/authCallback";
 import { FREE_ROLES, normalizeRole } from "../lib/access";
 import { clearAuthTokens, purgeDeviceData } from "../utils/deviceData";
 import { LogoutDialog, type LogoutChoice } from "../components/LogoutDialog";
@@ -272,13 +272,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             console.warn("Aviso de erro retornado pelo provedor OAuth:", authError);
           }
 
+          if (pkceCode || authError) {
+            // O código só vale uma vez: sai da URL para não ser reenviado ao recarregar.
+            window.history.replaceState({}, document.title, window.location.pathname.replace(/^\/+/, "/")); // "//" seria lido como outro site
+            if (handOffToOpener(window, { code: pkceCode, error: authError })) {
+              setIsLoading(false);
+              return;
+            }
+          }
+
           if (pkceCode) {
             console.log("Detectado código OAuth na URL, realizando troca PKCE canônica por sessão...");
             const { data: exchangeData, error: exchangeError } = await supabase.auth.exchangeCodeForSession(pkceCode);
             if (!exchangeError && exchangeData?.session && mounted) {
               setIsOfflineMode(false);
-              // Limpa parâmetros da URL de forma limpa sem recarregar a página
-              window.history.replaceState({}, document.title, window.location.pathname);
               await handleSession(exchangeData.session);
               return;
             }

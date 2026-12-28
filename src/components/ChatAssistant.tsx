@@ -1,12 +1,12 @@
 import { authHeaders } from "../services/lote1Client";
 import React, { useState, useRef, useEffect } from "react";
-import { 
-  Send, Bot, User, Sparkles, Copy, Check, 
-  UserCheck, GraduationCap, Users, MessageSquare, 
-  Clock, HeartPulse, Building2, AlertTriangle, Info
+import {
+  Send, Bot, Sparkles, Copy, Check, ChevronDown, Lightbulb, LifeBuoy,
+  UserCheck, GraduationCap, Users, MessageSquare, Clock, Info
 } from "lucide-react";
 import { chatTextToPlain } from "../lib/chatText";
 import { ChatText } from "./ChatText";
+import { ChatMenu, ChatMenuItem } from "./ChatMenu";
 import { UserProfile, ChatMessage, FocusArea, DiagnosisStatus } from "../types";
 
 interface ChatAssistantProps {
@@ -24,6 +24,24 @@ export type InteractionRole =
   | "familia_cuidado" 
   | "comunicacao_acessibilidade" 
   | "organizacao_rotina";
+
+const CONTEXTS: { id: InteractionRole; label: string; icon: React.ElementType }[] = [
+  { id: "meu_apoio", label: "Meu Apoio", icon: UserCheck },
+  { id: "educacao", label: "Educação & DUA", icon: GraduationCap },
+  { id: "familia_cuidado", label: "Família & Cuidado", icon: Users },
+  { id: "comunicacao_acessibilidade", label: "Comunicação & Acessibilidade", icon: MessageSquare },
+  { id: "organizacao_rotina", label: "Organização & Rotina", icon: Clock },
+];
+
+const SUGGESTIONS: { label: string; prompt: string }[] = [
+  { label: "Organizar meu dia", prompt: "Pode me ajudar a organizar o meu dia de forma clara e sem sobrecarga?" },
+  { label: "Dividir tarefa em etapas", prompt: "Tenho uma tarefa grande para fazer e estou com dificuldade de começar. Pode me ajudar a dividi-la em etapas simples?" },
+  { label: "Pedir instruções por escrito", prompt: "Pode redigir uma mensagem curta e educada pedindo que as instruções da tarefa sejam enviadas por escrito?" },
+  { label: "Pedir uso de fones abafadores", prompt: "Pode me ajudar a redigir um pedido para utilizar fones com cancelamento de ruído no ambiente de trabalho ou estudo?" },
+  { label: "Adaptar atividade escolar", prompt: "Como posso tornar uma atividade de estudo mais acessível e dividida em passos para reduzir sobrecarga?" },
+  { label: "Script para conversa difícil", prompt: "Tenho uma conversa delicada pela frente. Pode me sugerir um roteiro respeitoso para expressar meus limites?" },
+  { label: "Autorregulação & Pausa", prompt: "Estou me sentindo sobrecarregado(a). Pode me guiar em uma estratégia simples de respiração ou descompressão sensorial?" },
+];
 
 const getSmartAssistantReply = (userMessage: string, profile: UserProfile, role: InteractionRole = "meu_apoio"): string => {
   const text = (userMessage || "").toLowerCase().trim();
@@ -327,7 +345,7 @@ Como posso te apoiar agora?
 3. 🧘 **Autorregulação:** Encontrar momentos de pausa e estratégias de descompressão sensorial.
 4. 🧭 **Recursos do NeuroConecta:** Indicar sons relaxantes, scripts sociais prontos ou rotinas visuais.
 
-Selecione o **Contexto do Apoio** acima ou escolha uma das ações rápidas!`;
+Escreva o que você precisa ou abra **Sugestões**, na lâmpada ao lado do campo de mensagem.`;
 };
 
 export const ChatAssistant: React.FC<ChatAssistantProps> = ({
@@ -361,15 +379,30 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
     }
   }, [userProfile.onboardingCompleted, userProfile.preferredName]);
 
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
+  const lastMessageRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const scrollToBottom = () => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
+  // Rola só a conversa, nunca a página. Resposta longa aparece pelo começo, para ler de cima.
   useEffect(() => {
-    scrollToBottom();
+    const chat = chatRef.current;
+    if (!chat) return;
+    const last = lastMessageRef.current;
+    const bottom = chat.scrollHeight - chat.clientHeight;
+    const top = !isLoading && last
+      ? last.getBoundingClientRect().top - chat.getBoundingClientRect().top + chat.scrollTop - 12
+      : bottom;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    chat.scrollTo({ top: Math.min(top, bottom), behavior: calm ? "auto" : "smooth" });
   }, [messages, isLoading]);
+
+  // O campo cresce com o texto, até o limite de max-h.
+  useEffect(() => {
+    const field = inputRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+  }, [inputText]);
 
   // Initial welcome message if conversation is empty
   useEffect(() => {
@@ -380,13 +413,9 @@ export const ChatAssistant: React.FC<ChatAssistantProps> = ({
         role: "assistant",
         content: `Olá${realName}! Sou o copiloto de apoio do **NeuroConecta**.
 
-Como posso apoiar você hoje? Posso ajudar a:
-• Organizar o seu dia ou dividir uma tarefa difícil em etapas
-• Redigir uma mensagem objetiva ou pedir uma acomodação funcional
-• Adaptar uma atividade de estudo ou apoiar a rotina familiar
-• Guiar estratégias simples de pausa e autorregulação
+Como posso apoiar você hoje?
 
-Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento ou digite sua mensagem abaixo.`,
+Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de mensagem.`,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       };
       setMessages([initialGreeting]);
@@ -484,348 +513,290 @@ Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento
     setOnboardingStep("done");
   };
 
-  return (
-    <div className="flex flex-col h-[calc(100vh-80px)] w-full max-w-7xl mx-auto p-2 sm:p-4 space-y-3 flex-1">
-      
-      {/* Support Context Selector */}
-      <div className={`border rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-sm flex-shrink-0 ${
-        isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"
-      }`}>
-        <div className="flex items-center gap-2 pl-1">
-          <Sparkles className="w-4 h-4 text-violet-500 shrink-0" />
-          <span className={`text-xs font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>Contexto do Apoio:</span>
-          <span className="text-[11px] text-slate-400 hidden lg:inline">• Orientação para organização executiva, scripts e acessibilidade</span>
-        </div>
+  const context = CONTEXTS.find((c) => c.id === interactionRole)!;
 
-        <div className="flex flex-wrap gap-1.5 text-xs">
-          {[
-            { id: "meu_apoio", label: "Meu Apoio", icon: UserCheck, color: isDark ? "text-violet-300 bg-violet-950/80 border-violet-700" : "text-violet-800 bg-violet-50 border-violet-300" },
-            { id: "educacao", label: "Educação & DUA", icon: GraduationCap, color: isDark ? "text-amber-300 bg-amber-950/80 border-amber-700" : "text-amber-900 bg-amber-50 border-amber-300" },
-            { id: "familia_cuidado", label: "Família & Cuidado", icon: Users, color: isDark ? "text-indigo-300 bg-indigo-950/80 border-indigo-700" : "text-indigo-900 bg-indigo-50 border-indigo-300" },
-            { id: "comunicacao_acessibilidade", label: "Comunicação & Acessibilidade", icon: MessageSquare, color: isDark ? "text-sky-300 bg-sky-950/80 border-sky-700" : "text-sky-900 bg-sky-50 border-sky-300" },
-            { id: "organizacao_rotina", label: "Organização & Rotina", icon: Clock, color: isDark ? "text-purple-300 bg-purple-950/80 border-purple-700" : "text-purple-900 bg-purple-50 border-purple-300" },
-          ].map((ctx) => {
-            const Icon = ctx.icon;
-            const isSelected = interactionRole === ctx.id;
-            return (
-              <button
-                key={ctx.id}
-                onClick={() => setInteractionRole(ctx.id as InteractionRole)}
-                className={`px-3 py-1.5 rounded-xl border font-medium flex items-center gap-1.5 transition text-xs ${
-                  isSelected
-                    ? ctx.color + (isDark ? " ring-1 ring-offset-1 ring-offset-slate-950 shadow-md font-bold" : " ring-1 ring-violet-500 shadow-sm font-bold")
-                    : isDark 
-                      ? "bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200"
-                      : "bg-slate-50 text-slate-600 border-slate-200 hover:text-slate-900"
-                }`}
+  return (
+    <div className={`flex flex-col flex-1 min-h-0 w-full ${isDark ? "bg-slate-950" : "bg-slate-100"}`}>
+
+      {/* Cabeçalho da conversa */}
+      <div className={`shrink-0 border-b ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-2 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-teal-700 text-white flex items-center justify-center shrink-0">
+            <Bot className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h2 className={`text-base font-bold leading-tight ${isDark ? "text-slate-100" : "text-slate-900"}`}>Copiloto</h2>
+            <p role="status" className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+              {isLoading ? "digitando..." : "Assistente de IA"}
+            </p>
+          </div>
+          <ChatMenu
+            title="Sobre o que vamos conversar?"
+            isDark={isDark}
+            align="right"
+            side="bottom"
+            buttonLabel={`Assunto da conversa: ${context.label}`}
+            buttonClassName={`min-h-11 px-3 rounded-full text-sm font-medium flex items-center gap-1.5 transition ${
+              isDark ? "text-slate-200 hover:bg-slate-800" : "text-slate-700 hover:bg-slate-100"
+            }`}
+            button={<><span className="max-w-36 sm:max-w-none truncate">{context.label}</span><ChevronDown className="w-4 h-4 shrink-0" /></>}
+          >
+            {(close) => CONTEXTS.map(({ id, label, icon: Icon }) => (
+              <ChatMenuItem
+                key={id}
+                isDark={isDark}
+                checked={id === interactionRole}
+                onSelect={() => { setInteractionRole(id); close(); }}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{ctx.label}</span>
-              </button>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="flex-1">{label}</span>
+                {id === interactionRole && <Check className="w-4 h-4 shrink-0 text-teal-500" />}
+              </ChatMenuItem>
+            ))}
+          </ChatMenu>
+        </div>
+      </div>
+
+      {/* Conversa */}
+      <div ref={chatRef} className="relative flex-1 min-h-0 overflow-y-auto">
+        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-4 space-y-3">
+          {/* Onboarding Box if not completed */}
+          {onboardingStep !== "done" && (
+            <div className={`rounded-2xl p-5 shadow-xl space-y-4 border ${
+              isDark 
+                ? "bg-slate-900 border-teal-700/80 text-slate-100" 
+                : "bg-white border-teal-200 text-slate-900 shadow-md"
+            }`}>
+              <div className="flex items-center gap-3 text-teal-600 dark:text-teal-300">
+                <Sparkles className="w-6 h-6 text-teal-500 animate-pulse" />
+                <h2 className="text-lg font-bold">Bem-vindo(a) ao NeuroConecta!</h2>
+              </div>
+              <p className={`${isDark ? "text-slate-300" : "text-slate-600"} text-sm leading-relaxed`}>
+                Para personalizar melhor seu atendimento com linguagem neuroafirmativa, nos diga brevemente:
+              </p>
+
+              {onboardingStep === 1 && (
+                <div className="space-y-3">
+                  <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-700"}`}>
+                    1. Como prefere ser chamado(a)?
+                  </label>
+                  <input
+                    type="text"
+                    value={tempName}
+                    onChange={(e) => setTempName(e.target.value)}
+                    placeholder="Seu nome ou apelido"
+                    className={`w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      isDark
+                        ? "bg-slate-950 border border-slate-700 text-slate-100"
+                        : "bg-slate-50 border border-slate-300 text-slate-900"
+                    }`}
+                  />
+                  <button
+                    onClick={() => setOnboardingStep(2)}
+                    className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-sm font-semibold transition"
+                  >
+                    Avançar
+                  </button>
+                </div>
+              )}
+
+              {onboardingStep === 2 && (
+                <div className="space-y-3">
+                  <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-700"}`}>
+                    2. {tempName ? `${tempName}, você` : "Você"} já possui diagnóstico de TEA ou está em processo de investigação?
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm">
+                    {[
+                      { label: "Autodiagnosticado / Identificação", val: "autodiagnosticado" },
+                      { label: "Em processo de investigação", val: "investigacao" },
+                      { label: "Possuo laudo formal confirmado", val: "laudo_formal" },
+                      { label: "Familiar / Cuidador", val: "familiar_apoiador" },
+                      { label: "Prefiro não informar", val: "nao_informado" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.val}
+                        onClick={() => {
+                          onUpdateProfile({ ...userProfile, diagnosisStatus: opt.val as DiagnosisStatus });
+                          setOnboardingStep(3);
+                        }}
+                        className={`p-3 border rounded-xl text-left font-medium transition ${
+                          isDark
+                            ? "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
+                            : "bg-slate-50 hover:bg-teal-50 border-slate-200 text-slate-800"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {onboardingStep === 3 && (
+                <div className="space-y-3">
+                  <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-700"}`}>
+                    3. Qual área da vida você gostaria de trabalhar hoje?
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs sm:text-sm">
+                    {[
+                      { label: "📅 Rotina & Pausas", focus: "rotina" },
+                      { label: "📋 Testes & Autoavaliação", focus: "testes" },
+                      { label: "🌊 Regulação Sensorial", focus: "sensorial" },
+                      { label: "💬 Comunicação & Scripts", focus: "comunicacao" },
+                      { label: "🆘 Prevenção de Crises", focus: "crise" },
+                      { label: "📚 Aprendizado & Conceitos", focus: "aprendizado" },
+                    ].map((item) => (
+                      <button
+                        key={item.focus}
+                        onClick={() => finishOnboarding(item.focus as FocusArea)}
+                        className={`p-3 border rounded-xl text-center font-medium transition ${
+                          isDark
+                            ? "bg-teal-950/80 hover:bg-teal-900 border-teal-800 text-teal-200"
+                            : "bg-teal-50 hover:bg-teal-100 border-teal-200 text-teal-800"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {messages.map((msg, idx) => {
+            const mine = msg.role === "user";
+            return (
+              <div
+                key={msg.id}
+                ref={idx === messages.length - 1 ? lastMessageRef : undefined}
+                className={`flex ${mine ? "justify-end" : "justify-start"}`}
+              >
+                <div className={`max-w-[88%] sm:max-w-[78%] min-w-0 rounded-2xl px-3.5 pt-2.5 pb-1.5 shadow-sm text-base leading-relaxed ${
+                  mine
+                    ? `rounded-tr-sm ${isDark ? "bg-teal-800 text-white" : "bg-teal-100 text-slate-900"}`
+                    : `rounded-tl-sm ${isDark ? "bg-slate-800 text-slate-100" : "bg-white text-slate-900"}`
+                }`}>
+                  <span className="sr-only">{mine ? "Você:" : "Copiloto:"}</span>
+                  {msg.notice && (
+                    <div role="status" className={`flex items-start gap-2 text-sm rounded-xl px-3 py-2 mb-2 ${
+                      isDark ? "bg-amber-950/60 text-amber-200" : "bg-amber-50 text-amber-900"
+                    }`}>
+                      <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{msg.notice} O texto abaixo é uma resposta pronta do app, não da IA.</span>
+                    </div>
+                  )}
+                  {mine
+                    ? <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                    : <ChatText content={msg.content} />}
+                  <div className={`flex items-center justify-end gap-1 text-xs ${
+                    mine ? (isDark ? "text-teal-100" : "text-teal-900") : isDark ? "text-slate-400" : "text-slate-600"
+                  }`}>
+                    {!mine && msg.id !== "msg-welcome" && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(msg.id, chatTextToPlain(msg.content))}
+                        className={`-ml-2 mr-auto px-2 py-1.5 rounded-lg flex items-center gap-1.5 transition ${
+                          isDark ? "hover:bg-slate-700 hover:text-slate-100" : "hover:bg-slate-100 hover:text-slate-900"
+                        }`}
+                      >
+                        {copiedId === msg.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedId === msg.id ? "Copiado" : "Copiar"}</span>
+                      </button>
+                    )}
+                    <span>{msg.timestamp}</span>
+                  </div>
+                </div>
+              </div>
             );
           })}
-        </div>
-      </div>
 
-      {/* Onboarding Box if not completed */}
-      {onboardingStep !== "done" && (
-        <div className={`mb-2 rounded-2xl p-5 shadow-xl space-y-4 border ${
-          isDark 
-            ? "bg-slate-900 border-teal-700/80 text-slate-100" 
-            : "bg-white border-teal-200 text-slate-900 shadow-md"
-        }`}>
-          <div className="flex items-center gap-3 text-teal-600 dark:text-teal-300">
-            <Sparkles className="w-6 h-6 text-teal-500 animate-pulse" />
-            <h2 className="text-lg font-bold">Bem-vindo(a) ao NeuroConecta!</h2>
-          </div>
-          <p className={`${isDark ? "text-slate-300" : "text-slate-600"} text-sm leading-relaxed`}>
-            Para personalizar melhor seu atendimento com linguagem neuroafirmativa, nos diga brevemente:
-          </p>
-
-          {onboardingStep === 1 && (
-            <div className="space-y-3">
-              <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-700"}`}>
-                1. Como prefere ser chamado(a)?
-              </label>
-              <input
-                type="text"
-                value={tempName}
-                onChange={(e) => setTempName(e.target.value)}
-                placeholder="Seu nome ou apelido"
-                className={`w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                  isDark
-                    ? "bg-slate-950 border border-slate-700 text-slate-100"
-                    : "bg-slate-50 border border-slate-300 text-slate-900"
-                }`}
-              />
-              <button
-                onClick={() => setOnboardingStep(2)}
-                className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-sm font-semibold transition"
-              >
-                Avançar
-              </button>
-            </div>
-          )}
-
-          {onboardingStep === 2 && (
-            <div className="space-y-3">
-              <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-700"}`}>
-                2. {tempName ? `${tempName}, você` : "Você"} já possui diagnóstico de TEA ou está em processo de investigação?
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm">
-                {[
-                  { label: "Autodiagnosticado / Identificação", val: "autodiagnosticado" },
-                  { label: "Em processo de investigação", val: "investigacao" },
-                  { label: "Possuo laudo formal confirmado", val: "laudo_formal" },
-                  { label: "Familiar / Cuidador", val: "familiar_apoiador" },
-                  { label: "Prefiro não informar", val: "nao_informado" },
-                ].map((opt) => (
-                  <button
-                    key={opt.val}
-                    onClick={() => {
-                      onUpdateProfile({ ...userProfile, diagnosisStatus: opt.val as DiagnosisStatus });
-                      setOnboardingStep(3);
-                    }}
-                    className={`p-3 border rounded-xl text-left font-medium transition ${
-                      isDark
-                        ? "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
-                        : "bg-slate-50 hover:bg-teal-50 border-slate-200 text-slate-800"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {onboardingStep === 3 && (
-            <div className="space-y-3">
-              <label className={`block text-sm font-semibold ${isDark ? "text-slate-200" : "text-slate-700"}`}>
-                3. Qual área da vida você gostaria de trabalhar hoje?
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs sm:text-sm">
-                {[
-                  { label: "📅 Rotina & Pausas", focus: "rotina" },
-                  { label: "📋 Testes & Autoavaliação", focus: "testes" },
-                  { label: "🌊 Regulação Sensorial", focus: "sensorial" },
-                  { label: "💬 Comunicação & Scripts", focus: "comunicacao" },
-                  { label: "🆘 Prevenção de Crises", focus: "crise" },
-                  { label: "📚 Aprendizado & Conceitos", focus: "aprendizado" },
-                ].map((item) => (
-                  <button
-                    key={item.focus}
-                    onClick={() => finishOnboarding(item.focus as FocusArea)}
-                    className={`p-3 border rounded-xl text-center font-medium transition ${
-                      isDark
-                        ? "bg-teal-950/80 hover:bg-teal-900 border-teal-800 text-teal-200"
-                        : "bg-teal-50 hover:bg-teal-100 border-teal-200 text-teal-800"
-                    }`}
-                  >
-                    {item.label}
-                  </button>
+          {isLoading && (
+            <div className="flex justify-start" aria-hidden="true">
+              <div className={`rounded-2xl rounded-tl-sm px-4 py-4 shadow-sm flex gap-1.5 ${isDark ? "bg-slate-800" : "bg-white"}`}>
+                {[0, 200, 400].map((delay) => (
+                  <span
+                    key={delay}
+                    className="w-2 h-2 rounded-full bg-teal-500 motion-safe:animate-pulse"
+                    style={{ animationDelay: `${delay}ms` }}
+                  />
                 ))}
               </div>
             </div>
           )}
         </div>
-      )}
-
-      {/* Main Chat Conversation Container (Turns: Pergunta + Resposta agrupadas em 1 turno visual) */}
-      <div className={`flex-1 rounded-2xl p-4 sm:p-6 overflow-y-auto space-y-4 border ${
-        isDark
-          ? "bg-slate-900/80 border-slate-800"
-          : "bg-white border-slate-200"
-      }`}>
-        {(() => {
-          interface ChatTurn {
-            id: string;
-            user?: ChatMessage;
-            assistant?: ChatMessage;
-          }
-
-          const turns: ChatTurn[] = [];
-          let pendingUser: ChatMessage | null = null;
-
-          for (const msg of messages) {
-            if (msg.role === "user") {
-              if (pendingUser) {
-                turns.push({ id: `turn-${pendingUser.id}`, user: pendingUser });
-              }
-              pendingUser = msg;
-            } else {
-              if (pendingUser) {
-                turns.push({ id: `turn-${pendingUser.id}`, user: pendingUser, assistant: msg });
-                pendingUser = null;
-              } else {
-                turns.push({ id: `turn-${msg.id}`, assistant: msg });
-              }
-            }
-          }
-          if (pendingUser) {
-            turns.push({ id: `turn-${pendingUser.id}`, user: pendingUser });
-          }
-
-          return turns.map((turn, turnIdx) => (
-            <div
-              key={turn.id}
-              className={`p-4 sm:p-5 rounded-2xl border transition space-y-4 ${
-                isDark
-                  ? "bg-slate-950/40 border-slate-800/70"
-                  : "bg-slate-50/70 border-slate-200/80"
-              }`}
-            >
-              {/* User Prompt (Pergunta) */}
-              {turn.user && (
-                <div className="flex items-start gap-3">
-                  <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                    isDark ? "bg-slate-800 text-teal-300" : "bg-teal-100 text-teal-800"
-                  }`}>
-                    <User className="w-4 h-4" />
-                  </div>
-                  <div className="flex-1 min-w-0 pt-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs font-bold ${isDark ? "text-slate-300" : "text-slate-700"}`}>
-                        {userProfile.preferredName && userProfile.preferredName !== "Visitante" ? userProfile.preferredName : "Você"}
-                      </span>
-                      <span className="text-[11px] text-slate-400">{turn.user.timestamp}</span>
-                    </div>
-                    <p className={`text-sm sm:text-base mt-1 font-medium leading-relaxed ${
-                      isDark ? "text-slate-100" : "text-slate-900"
-                    }`}>
-                      {turn.user.content}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Divider between Question & Answer if user prompt exists */}
-              {turn.user && turn.assistant && (
-                <div className={`border-t ${isDark ? "border-slate-800/60" : "border-slate-200"}`} />
-              )}
-
-              {/* Assistant Response (Resposta) */}
-              {turn.assistant && (
-                <div className="flex items-start gap-3">
-                  <div className="w-7 h-7 rounded-lg bg-teal-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                    <Bot className="w-4 h-4" />
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs font-bold ${isDark ? "text-teal-400" : "text-teal-800"}`}>
-                        Copiloto NeuroConecta
-                      </span>
-                      <span className="text-[11px] text-slate-400">{turn.assistant.timestamp}</span>
-                    </div>
-                    {turn.assistant.notice && (
-                      <div role="status" className={`flex items-start gap-2 text-xs sm:text-sm rounded-xl border px-3 py-2 ${
-                        isDark ? "bg-amber-950/40 border-amber-800 text-amber-200" : "bg-amber-50 border-amber-300 text-amber-900"
-                      }`}>
-                        <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                        <span>{turn.assistant.notice} O texto abaixo é uma resposta pronta do app, não da IA.</span>
-                      </div>
-                    )}
-                    <div className={`text-sm sm:text-base leading-relaxed font-sans ${
-                      isDark ? "text-slate-200" : "text-slate-800"
-                    }`}>
-                      <ChatText content={turn.assistant.content} />
-                    </div>
-                    <div className="flex items-center justify-end pt-1">
-                      <button
-                        onClick={() => handleCopy(turn.assistant!.id, chatTextToPlain(turn.assistant!.content))}
-                        className={`text-xs transition flex items-center gap-1.5 px-2.5 py-1 rounded-lg ${
-                          isDark ? "hover:bg-slate-800 text-slate-400 hover:text-slate-200" : "hover:bg-slate-200 text-slate-600 hover:text-slate-900"
-                        }`}
-                        title="Copiar resposta do copiloto"
-                      >
-                        {copiedId === turn.assistant.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedId === turn.assistant.id ? "Copiado" : "Copiar"}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Loading State in active turn */}
-              {!turn.assistant && isLoading && turnIdx === turns.length - 1 && (
-                <div className="flex items-center gap-3 text-xs italic pl-10 text-teal-600 dark:text-teal-400">
-                  <Bot className="w-4 h-4 animate-spin" />
-                  <span>O copiloto NeuroConecta está formulando a resposta...</span>
-                </div>
-              )}
-            </div>
-          ));
-        })()}
-
-        {isLoading && messages.length === 0 && (
-          <div className="flex items-center gap-3 text-slate-500 text-xs italic p-2">
-            <Bot className="w-4 h-4 text-teal-600 animate-spin" />
-            <span>O copiloto NeuroConecta está iniciando...</span>
-          </div>
-        )}
-
-        <div ref={chatEndRef} />
       </div>
 
-      {/* Quick Action Chips */}
-      <div className="py-1 overflow-x-auto no-scrollbar flex items-center gap-2 text-xs">
-        {[
-          { label: "🗓️ Organizar meu dia", prompt: "Pode me ajudar a organizar o meu dia de forma clara e sem sobrecarga?" },
-          { label: "🧩 Dividir tarefa em etapas", prompt: "Tenho uma tarefa grande para fazer e estou com dificuldade de começar. Pode me ajudar a dividi-la em etapas simples?" },
-          { label: "✍️ Pedir instruções por escrito", prompt: "Pode redigir uma mensagem curta e educada pedindo que as instruções da tarefa sejam enviadas por escrito?" },
-          { label: "🎧 Pedir uso de fones abafadores", prompt: "Pode me ajudar a redigir um pedido para utilizar fones com cancelamento de ruído no ambiente de trabalho ou estudo?" },
-          { label: "🎓 Adaptar atividade escolar", prompt: "Como posso tornar uma atividade de estudo mais acessível e dividida em passos para reduzir sobrecarga?" },
-          { label: "💬 Script para conversa difícil", prompt: "Tenho uma conversa delicada pela frente. Pode me sugerir um roteiro respeitoso para expressar meus limites?" },
-          { label: "🧘 Autorregulação & Pausa", prompt: "Estou me sentindo sobrecarregado(a). Pode me guiar em uma estratégia simples de respiração ou descompressão sensorial?" },
-          { label: "🆘 Apoio em crise", action: onOpenCrisis },
-        ].map((chip, idx) => (
-          <button
-            key={idx}
-            onClick={() => {
-              if (chip.action) chip.action();
-              else if (chip.prompt) handleSendMessage(chip.prompt);
-            }}
-            className={`px-3 py-1.5 border rounded-full font-medium whitespace-nowrap transition flex items-center gap-1.5 flex-shrink-0 shadow-sm ${
-              isDark
-                ? "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300 hover:text-teal-300"
-                : "bg-white hover:bg-teal-50 border-slate-300 text-slate-700 hover:text-teal-800"
-            }`}
-          >
-            <span>{chip.label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Input Form */}
+      {/* Campo de mensagem */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           handleSendMessage();
         }}
-        className="mt-1 flex items-center gap-2"
+        className={`shrink-0 border-t ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}
       >
-        <input
-          type="text"
-          value={inputText}
-          onChange={(e) => setInputText(e.target.value)}
-          placeholder="Digite sua mensagem ou o que deseja organizar hoje..."
-          disabled={isLoading}
-          className={`flex-1 px-4 py-3 border rounded-2xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-500 shadow-sm transition ${
-            isDark
-              ? "bg-slate-900 border-slate-700 text-slate-100 placeholder-slate-500"
-              : "bg-white border-slate-300 text-slate-900 placeholder-slate-400"
-          }`}
-        />
-        <button
-          type="submit"
-          disabled={!inputText.trim() || isLoading}
-          className="px-5 py-3 bg-violet-700 hover:bg-violet-600 disabled:opacity-40 text-white font-semibold rounded-2xl shadow-md transition flex items-center gap-2 flex-shrink-0"
-        >
-          <Send className="w-4 h-4" />
-          <span className="hidden sm:inline">Enviar</span>
-        </button>
+        <div className="max-w-4xl mx-auto px-2 sm:px-4 py-2 flex items-end gap-2">
+          <ChatMenu
+            title="Sugestões"
+            isDark={isDark}
+            align="left"
+            side="top"
+            buttonLabel="Sugestões"
+            buttonClassName={`h-11 min-w-11 px-3 rounded-full text-sm font-medium flex items-center justify-center gap-1.5 transition ${
+              isDark ? "text-slate-300 hover:bg-slate-800" : "text-slate-700 hover:bg-slate-100"
+            }`}
+            button={<><Lightbulb className="w-5 h-5 shrink-0" /><span className="hidden sm:inline">Sugestões</span></>}
+          >
+            {(close) => (
+              <>
+                {SUGGESTIONS.map(({ label, prompt }) => (
+                  <ChatMenuItem
+                    key={label}
+                    isDark={isDark}
+                    disabled={isLoading}
+                    onSelect={() => { close(); handleSendMessage(prompt); }}
+                  >
+                    {label}
+                  </ChatMenuItem>
+                ))}
+                <div className={`my-1 border-t ${isDark ? "border-slate-700" : "border-slate-200"}`} />
+                <ChatMenuItem isDark={isDark} onSelect={() => { close(); onOpenCrisis(); }}>
+                  <LifeBuoy className="w-4 h-4 shrink-0 text-rose-500" />
+                  <span className="font-semibold">Apoio em crise</span>
+                </ChatMenuItem>
+              </>
+            )}
+          </ChatMenu>
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                handleSendMessage();
+              }
+            }}
+            aria-label="Mensagem para o Copiloto"
+            placeholder="Mensagem"
+            className={`flex-1 min-w-0 min-h-11 max-h-36 px-4 py-2.5 border rounded-3xl text-base leading-normal resize-none focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+              isDark
+                ? "bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-400"
+                : "bg-white border-slate-300 text-slate-900 placeholder-slate-500"
+            }`}
+          />
+          <button
+            type="submit"
+            disabled={!inputText.trim() || isLoading}
+            aria-label="Enviar"
+            title="Enviar"
+            className="w-11 h-11 bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white rounded-full transition flex items-center justify-center shrink-0"
+          >
+            <Send className="w-5 h-5" />
+          </button>
+        </div>
       </form>
-
     </div>
   );
 };

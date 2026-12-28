@@ -43,6 +43,8 @@ export default function App() {
   } = useCurrentUser();
 
   const { role, can, home } = useAccess();
+  // A conversa ocupa a tela toda, sem rodapé nem rolagem da página.
+  const isChatOpen = activeTab === "chat" && can("chat");
   const goHome = () => setActiveTab(home as NavTab);
 
   // Sidebar responsive & collapse state
@@ -173,7 +175,7 @@ export default function App() {
         <main 
           className={`flex-1 flex flex-col transition-all duration-300 ease-in-out min-w-0 ${
             isSidebarCollapsed ? "lg:ml-20" : "lg:ml-64"
-          }`}
+          } ${isChatOpen ? "h-[calc(100dvh-4rem)]" : ""}`}
         >
           {/* Guest Mode Indicator Notification (if user is exploring without Supabase account) */}
           {!isAuthenticated && isExploringAsGuest && (
@@ -196,7 +198,7 @@ export default function App() {
           <RoleNotice />
 
           {/* Module View Content */}
-          <div className="flex-1 p-3 sm:p-6">
+          <div className={isChatOpen ? "flex-1 min-h-80 flex flex-col" : "flex-1 p-3 sm:p-6"}>
             {!can(activeTab) ? (
               <div className="max-w-md mx-auto my-16 p-8 bg-slate-900 border border-slate-800 rounded-3xl text-center space-y-4 text-slate-300 shadow-xl">
                 <Lock className="w-8 h-8 mx-auto text-slate-400" />
@@ -302,9 +304,11 @@ export default function App() {
           </div>
 
           {/* Footer & Fale Conosco */}
-          <div className="no-print mt-auto">
-            <FooterAndContact isDark={userProfile.lowStimulationMode} />
-          </div>
+          {!isChatOpen && (
+            <div className="no-print mt-auto">
+              <FooterAndContact isDark={userProfile.lowStimulationMode} />
+            </div>
+          )}
         </main>
       </div>
 

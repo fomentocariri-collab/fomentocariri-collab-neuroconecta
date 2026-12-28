@@ -12,3 +12,21 @@ export function readAuthCallback(
   if (typeof data.code === "string" && data.code) return { code: data.code };
   return null;
 }
+
+/**
+ * O Supabase devolve o login para a página inicial quando não aceita o endereço de retorno.
+ * Se isso acontecer dentro do popup, entrega o resultado à janela do app e fecha esta.
+ * Devolve false quando não há janela do app nesta mesma origem: aí o login segue nesta página.
+ */
+export function handOffToOpener(win: Window, result: { code: string | null; error: string | null }): boolean {
+  const opener: Window | null = win.opener;
+  try {
+    // Ler a origem de uma janela de outro site lança erro.
+    if (!opener || opener.closed || opener.location.origin !== win.location.origin) return false;
+  } catch {
+    return false;
+  }
+  opener.postMessage({ type: "SUPABASE_AUTH_CALLBACK", ...result }, win.location.origin);
+  win.close();
+  return true;
+}

@@ -39,6 +39,9 @@ A partir daí, cada envio ao branch `main` publica sozinho.
 No Supabase, em **Authentication > URL Configuration**, coloque o endereço do site em Site URL e
 `https://ENDERECO-DO-SITE/auth/callback` em Redirect URLs. O provedor Google é ativado em **Authentication > Providers**.
 
+O endereço da Vercel só redireciona para o site (`vercel.json`): lá não existe a API nem o retorno do login.
+Se o endereço do site mudar, atualize também o `vercel.json`.
+
 ## 5. Conferir
 
 - `https://ENDERECO-DO-SITE/api/health` responde `"ok":true`, `"databaseKey":true` e `"aiKey":true`.

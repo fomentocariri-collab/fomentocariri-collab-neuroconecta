@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readAuthCallback } from "../src/utils/authCallback";
+import { handOffToOpener, readAuthCallback } from "../src/utils/authCallback";
 import { clearAuthTokens, purgeDeviceData } from "../src/utils/deviceData";
 
 class FakeStorage {
@@ -44,4 +45,27 @@ test("sair remove o token do Supabase", () => {
   const { map, store } = storage("sb-abc-auth-token", "sb-abc-auth-token-code-verifier", "neuroconecta_x");
   clearAuthTokens(store);
   assert.deepEqual([...map.keys()], ["neuroconecta_x"]);
+});
+
+test("popup que cai na página inicial entrega o login ao app só se for a mesma origem", () => {
+  const sent: unknown[] = [];
+  let closed = false;
+  const popup = (opener: unknown) =>
+    ({ opener, location: { origin: "https://app" }, close: () => { closed = true; } }) as unknown as Window;
+  const result = { code: "abc", error: null };
+  const postMessage = (...args: unknown[]) => sent.push(args);
+
+  assert.equal(handOffToOpener(popup(null), result), false);
+  const other = { closed: false, postMessage, get location(): never { throw new Error("SecurityError"); } };
+  assert.equal(handOffToOpener(popup(other), result), false);
+  assert.equal(closed, false);
+
+  assert.equal(handOffToOpener(popup({ closed: false, postMessage, location: { origin: "https://app" } }), result), true);
+  assert.deepEqual(sent, [[{ type: "SUPABASE_AUTH_CALLBACK", ...result }, "https://app"]]);
+  assert.equal(closed, true);
+});
+
+test("o endereço da Vercel leva ao site oficial", () => {
+  const { redirects } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+  assert.equal(redirects[0].destination, "https://fomentocariri-collab-neuroconecta.fomentocariri.workers.dev/:path*");
 });
