@@ -10,6 +10,11 @@
    4. `supabase/migrations/20261228120000_seguranca.sql`
    5. `supabase/migrations/20261228160000_registros_servidor.sql`
    6. `supabase/migrations/20261228170000_permissoes_api.sql`
+<<<<<<< Updated upstream
+=======
+   7. `supabase/migrations/20261228190000_perfis_de_acesso.sql` (rode antes de publicar a versão do app que a usa)
+   8. `supabase/migrations/20261228210000_musicoterapia.sql` (idem)
+>>>>>>> Stashed changes
 3. Em **Settings > API Keys**, separe a chave pública (publishable) e a secreta (secret).
 
 ## 2. Configuração pública

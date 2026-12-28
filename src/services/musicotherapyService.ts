@@ -1,768 +1,339 @@
 import { supabase } from "../lib/supabase";
-import { 
-  MusicotherapyCase, 
-  MusicotherapyIndication, 
+import type { MusicTherapySession } from "../types";
+import type {
+  ClinicalSessionRecord,
   MusicotherapistQualification,
-  MusicotherapyAssessment, 
-  MusicotherapyPlan, 
-  MusicotherapyGoal, 
-  ClinicalSessionRecord, 
-  MusicotherapySessionAddendum, 
-  MusicotherapyIndicator, 
-  MusicotherapyDocument, 
-  MusicotherapyInsuranceRecord,
-  MusicotherapyReportVersion
+  MusicotherapyAssessment,
+  MusicotherapyCase,
+  MusicotherapyDocument,
+  MusicotherapyGoal,
+  MusicotherapyIndication,
+  MusicotherapyPlan,
+  MusicotherapyReportVersion,
+  MusicotherapySessionAddendum,
 } from "../types/musicotherapy";
-import { auditService } from "./auditService";
+import { auditService, type AuditAction } from "./auditService";
 
-// ====================================================================
-// GERENCIADOR CONTROLADO DE DRAFTS TEMPORÁRIOS DE DIGITAÇÃO ATIVA
-// Atende estritamente a todos os requisitos de segurança e privacidade:
-// - Temporário (TTL 24h)
-// - Escopado por auth.users.id e recordId
-// - Não é fonte canônica
-// - Removido após persistência remota confirmada
-// - Destruído no logout
-// - Não exposto a outros usuários
-// ====================================================================
+/**
+ * Prontuário de musicoterapia. O banco é a única cópia: nada clínico fica no aparelho, e toda
+ * falha vira erro para a tela avisar. Quem pode ler ou gravar é decidido no banco
+ * (supabase/migrations/20261228210000_musicoterapia.sql).
+ */
 
-interface ScopedDraftEnvelope<T> {
-  userId: string;
-  recordId: string;
-  patientId?: string;
-  savedAt: number;
-  ttlMs: number;
-  data: Partial<T>;
+const BUCKET = "musicotherapy-documents-private";
+export const DOCUMENT_TYPES = ["application/pdf", "image/png", "image/jpeg"];
+export const DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
+
+const STALE = "Este registro já foi assinado ou mudou em outro aparelho. Recarregue a página para ver a versão atual.";
+
+function explain(error: { code?: string; message?: string }): Error {
+  const message = error.message ?? "";
+  if (/failed to fetch|networkerror|load failed/i.test(message)) return new Error("Sem conexão com o servidor.");
+  if (error.code === "42501" || /row-level security/i.test(message)) return new Error("Sua conta não tem permissão para gravar neste prontuário.");
+  if (error.code === "23505") return new Error("Este registro já tinha sido salvo. Recarregue a página para vê-lo.");
+  if (error.code === "PGRST202" || error.code === "PGRST204" || error.code === "PGRST205") {
+    return new Error("O banco ainda não recebeu a atualização da musicoterapia.");
+  }
+  return new Error(message || "O servidor não confirmou.");
 }
 
-const DRAFT_PREFIX = "nc_draft_mt_";
-const DEFAULT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
+async function run<T>(query: PromiseLike<{ data: T | null; error: any }>): Promise<T | null> {
+  const { data, error } = await query;
+  if (error) throw explain(error);
+  return data;
+}
 
-export const ScopedDraftManager = {
-  saveDraft<T>(userId: string, recordId: string, data: Partial<T>, patientId?: string): void {
-    if (!userId || !recordId) return;
-    try {
-      const envelope: ScopedDraftEnvelope<T> = {
-        userId,
-        recordId,
-        patientId,
-        savedAt: Date.now(),
-        ttlMs: DEFAULT_DRAFT_TTL_MS,
-        data,
-      };
-      const key = `${DRAFT_PREFIX}${userId}_${recordId}`;
-      localStorage.setItem(key, JSON.stringify(envelope));
-    } catch {
-      // Ignora silenciosamente sem vazar dados
-    }
-  },
+const audit = (action: AuditAction, entityType: string, entityId: string, afterData?: object) =>
+  auditService.log({ action, entityType, entityId, afterData, source: "musicotherapyService" });
 
-  getDraft<T>(userId: string, recordId: string): Partial<T> | null {
-    if (!userId || !recordId) return null;
-    try {
-      const key = `${DRAFT_PREFIX}${userId}_${recordId}`;
-      const raw = localStorage.getItem(key);
-      if (!raw) return null;
-      const envelope: ScopedDraftEnvelope<T> = JSON.parse(raw);
-      if (envelope.userId !== userId) return null; // Isolamento estrito entre usuários
-      if (Date.now() - envelope.savedAt > envelope.ttlMs) {
-        localStorage.removeItem(key); // TTL expirado
-        return null;
-      }
-      return envelope.data;
-    } catch {
-      return null;
-    }
-  },
+/** Versão 0 é registro novo. Nos demais, só grava se ninguém tiver mudado a versão lida. */
+async function saveVersioned<T extends { id: string; version: number }>(table: string, row: T): Promise<T> {
+  const next = { ...row, version: row.version + 1 };
+  const saved = await run<T>(
+    row.version === 0
+      ? supabase.from(table).insert(next).select().single()
+      : supabase.from(table).update(next).eq("id", row.id).eq("version", row.version).select().maybeSingle()
+  );
+  if (!saved) throw new Error(STALE);
+  await audit(row.version === 0 ? "RECORD_CREATED" : "RECORD_UPDATED", table, row.id, { version: next.version });
+  return saved;
+}
 
-  clearDraft(userId: string, recordId: string): void {
-    if (!userId || !recordId) return;
-    try {
-      const key = `${DRAFT_PREFIX}${userId}_${recordId}`;
-      localStorage.removeItem(key);
-    } catch {}
-  },
+/** Formulário de sessão -> linha do banco. Assinatura e datas são preenchidas pelo servidor. */
+export function sessionToRow(s: MusicTherapySession, c: MusicotherapyCase, sign: boolean) {
+  return {
+    id: s.id,
+    case_id: c.id,
+    patient_id: c.patient_id,
+    patient_name: c.patient_name,
+    professional_id: c.professional_id,
+    professional_name: s.therapistName,
+    professional_register: s.therapistRegister || null,
+    session_number: s.sessionNumber,
+    date: s.date,
+    time: s.time || null,
+    duration_minutes: s.durationMinutes,
+    location: s.contextSetting,
+    status: sign ? "signed" : "draft",
+    selected_goal_ids: Object.values(s.goals).filter((g) => g.selected).map((g) => g.key),
+    interventions: Object.values(s.interventions),
+    clinical_interpretation: s.evolutionSummary,
+    sensory_response: s.sensoryAlerts || null,
+    next_steps: s.recommendationsForFamily || null,
+    form_data: {
+      goals: s.goals,
+      observedResponses: s.observedResponses,
+      therapistRole: s.therapistRole,
+      interdisciplinaryAlignment: s.interdisciplinaryAlignment || "",
+    },
+    version: s.version,
+  };
+}
 
-  clearAllUserDrafts(userId: string): void {
-    if (!userId) return;
-    try {
-      const targetPrefix = `${DRAFT_PREFIX}${userId}_`;
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(targetPrefix)) {
-          keysToRemove.push(k);
-        }
-      }
-      keysToRemove.forEach((k) => localStorage.removeItem(k));
-    } catch {}
-  },
-};
+export function rowToSession(r: ClinicalSessionRecord): MusicTherapySession {
+  const form = r.form_data;
+  return {
+    id: r.id,
+    sessionNumber: r.session_number,
+    date: r.date,
+    time: r.time || undefined,
+    durationMinutes: r.duration_minutes,
+    patientName: r.patient_name,
+    therapistName: r.professional_name,
+    therapistRole: form.therapistRole,
+    therapistRegister: r.professional_register || undefined,
+    contextSetting: r.location,
+    goals: form.goals,
+    interventions: Object.fromEntries(r.interventions.map((i) => [i.key, i])) as MusicTherapySession["interventions"],
+    observedResponses: form.observedResponses,
+    evolutionSummary: r.clinical_interpretation,
+    interdisciplinaryAlignment: form.interdisciplinaryAlignment,
+    recommendationsForFamily: r.next_steps || "",
+    sensoryAlerts: r.sensory_response || "",
+    status: r.status,
+    signedAt: r.signed_at || undefined,
+    version: r.version,
+  };
+}
 
-// ====================================================================
-// SERVIÇO CLÍNICO CANÔNICO DE MUSICOTERAPIA
-// ====================================================================
+/** Nome seguro para o caminho do arquivo; o nome original fica na tabela. */
+export function storageName(fileName: string): string {
+  const dot = fileName.lastIndexOf(".");
+  const clean = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
+  const base = clean(dot > 0 ? fileName.slice(0, dot) : fileName).slice(0, 60) || "documento";
+  const ext = dot > 0 ? clean(fileName.slice(dot + 1)) : "";
+  return ext ? `${base}.${ext}` : base;
+}
 
 export const musicotherapyService = {
-  // ------------------------------------------------------------------
-  // 1. ACOMPANHAMENTO (CASES)
-  // ------------------------------------------------------------------
-  async getCases(patientId?: string): Promise<MusicotherapyCase[]> {
-    try {
-      let query = supabase.from("musicotherapy_cases").select("*").order("created_at", { ascending: false });
-      if (patientId) query = query.eq("patient_id", patientId);
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data || []) as MusicotherapyCase[];
-    } catch (e: any) {
-      console.warn("[MT Service] Falha ao consultar casos clínicos:", e.message || "Erro de rede");
-      return [];
-    }
+  // Casos ---------------------------------------------------------------
+  async getCases(): Promise<MusicotherapyCase[]> {
+    return (await run<MusicotherapyCase[]>(
+      supabase.from("musicotherapy_cases").select("*").neq("status", "archived").order("created_at", { ascending: false })
+    )) ?? [];
   },
 
-  async saveCase(caseData: MusicotherapyCase, actorUserId?: string): Promise<MusicotherapyCase> {
-    const now = new Date().toISOString();
-    const updatedRecord: MusicotherapyCase = {
-      ...caseData,
-      updated_at: now,
-      updated_by: actorUserId || caseData.updated_by,
-    };
-
-    const { error } = await supabase.from("musicotherapy_cases").upsert(updatedRecord);
-    if (error) {
-      console.warn("[MT Service] Erro ao salvar caso clínico:", error.message);
-      throw error;
-    }
-
-    await auditService.log({
-      actorUserId,
-      action: caseData.created_at ? "RECORD_UPDATED" : "RECORD_CREATED",
-      entityType: "musicotherapy_case",
-      entityId: updatedRecord.id,
-      afterData: { status: updatedRecord.status, patient_id: updatedRecord.patient_id },
-      source: "musicotherapyService.saveCase",
-    });
-
-    return updatedRecord;
-  },
-
-  async archiveCase(caseId: string, actorUserId: string, reason: string): Promise<void> {
-    const now = new Date().toISOString();
-    const { error } = await supabase
-      .from("musicotherapy_cases")
-      .update({
-        status: "archived",
-        archived_at: now,
-        archived_by: actorUserId,
-        archive_reason: reason,
-        updated_at: now,
-        updated_by: actorUserId,
+  /** Cadastra a pessoa e abre o caso na mesma operação. */
+  async openCase(input: {
+    patientName: string;
+    birthDate?: string;
+    pronouns?: string;
+    ciptea?: string;
+    diagnosisStatus?: string;
+    professionalName: string;
+    professionalRegister?: string;
+    startDate: string;
+  }): Promise<MusicotherapyCase> {
+    const opened = await run<MusicotherapyCase>(
+      supabase.rpc("mt_open_case", {
+        p_patient_name: input.patientName,
+        p_start_date: input.startDate,
+        p_professional_name: input.professionalName,
+        p_professional_register: input.professionalRegister || null,
+        p_birth_date: input.birthDate || null,
+        p_pronouns: input.pronouns || null,
+        p_ciptea: input.ciptea || null,
+        p_diagnosis_status: input.diagnosisStatus || null,
       })
-      .eq("id", caseId);
-
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_UPDATED",
-      entityType: "musicotherapy_case",
-      entityId: caseId,
-      afterData: { status: "archived", archive_reason: reason },
-      source: "musicotherapyService.archiveCase",
-    });
+    );
+    if (!opened) throw new Error("O servidor não confirmou a abertura do prontuário.");
+    await audit("RECORD_CREATED", "musicotherapy_cases", opened.id);
+    return opened;
   },
 
-  // ------------------------------------------------------------------
-  // 2. INDICAÇÃO / PRESCRIÇÃO
-  // ------------------------------------------------------------------
-  async getIndications(caseId: string): Promise<MusicotherapyIndication[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_indications")
-        .select("*")
-        .eq("case_id", caseId)
-        .order("indication_date", { ascending: false });
-      if (error) throw error;
-      return (data || []) as MusicotherapyIndication[];
-    } catch {
-      return [];
-    }
+  async getIndication(caseId: string): Promise<MusicotherapyIndication | null> {
+    return run<MusicotherapyIndication>(
+      supabase.from("musicotherapy_indications").select("*").eq("case_id", caseId)
+        .order("created_at", { ascending: false }).limit(1).maybeSingle()
+    );
   },
 
-  async saveIndication(indication: MusicotherapyIndication, actorUserId?: string): Promise<MusicotherapyIndication> {
-    const { error } = await supabase.from("musicotherapy_indications").upsert(indication);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_CREATED",
-      entityType: "musicotherapy_indication",
-      entityId: indication.id,
-      afterData: { origin: indication.origin, prescriber_register: indication.prescriber_register },
-      source: "musicotherapyService.saveIndication",
-    });
-
-    return indication;
+  async saveIndication(indication: Omit<MusicotherapyIndication, "created_at">): Promise<MusicotherapyIndication> {
+    const saved = await run<MusicotherapyIndication>(
+      supabase.from("musicotherapy_indications").upsert(indication).select().single()
+    );
+    await audit("RECORD_UPDATED", "musicotherapy_indications", indication.id);
+    return saved!;
   },
 
-  // ------------------------------------------------------------------
-  // 3. HABILITAÇÃO PROFISSIONAL DO MUSICOTERAPEUTA
-  // ------------------------------------------------------------------
   async getQualification(professionalId: string): Promise<MusicotherapistQualification | null> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapist_qualifications")
-        .select("*")
-        .eq("professional_id", professionalId)
-        .maybeSingle();
-      if (error || !data) return null;
-      return data as MusicotherapistQualification;
-    } catch {
-      return null;
-    }
+    return run<MusicotherapistQualification>(
+      supabase.from("musicotherapist_qualifications").select("*").eq("professional_id", professionalId).maybeSingle()
+    );
   },
 
-  async saveQualification(qualification: MusicotherapistQualification, actorUserId?: string): Promise<MusicotherapistQualification> {
-    const payload = { ...qualification, updated_at: new Date().toISOString() };
-    const { error } = await supabase.from("musicotherapist_qualifications").upsert(payload);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_UPDATED",
-      entityType: "musicotherapist_qualification",
-      entityId: qualification.professional_id,
-      afterData: { degree: qualification.degree, register_info: qualification.register_info },
-      source: "musicotherapyService.saveQualification",
-    });
-
-    return payload;
+  async saveQualification(qualification: MusicotherapistQualification): Promise<MusicotherapistQualification> {
+    const saved = await run<MusicotherapistQualification>(
+      supabase.from("musicotherapist_qualifications").upsert(qualification).select().single()
+    );
+    await audit("RECORD_UPDATED", "musicotherapist_qualifications", qualification.professional_id);
+    return saved!;
   },
 
-  // ------------------------------------------------------------------
-  // 4. AVALIAÇÕES MUSICOTERAPÊUTICAS
-  // ------------------------------------------------------------------
+  // Avaliações ----------------------------------------------------------
   async getAssessments(caseId: string): Promise<MusicotherapyAssessment[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_assessments")
-        .select("*")
-        .eq("case_id", caseId)
-        .order("date", { ascending: false });
-      if (error) throw error;
-      return (data || []) as MusicotherapyAssessment[];
-    } catch {
-      return [];
-    }
+    return (await run<MusicotherapyAssessment[]>(
+      supabase.from("musicotherapy_assessments").select("*").eq("case_id", caseId).order("created_at", { ascending: false })
+    )) ?? [];
   },
 
-  async saveAssessment(assessment: MusicotherapyAssessment, actorUserId?: string): Promise<MusicotherapyAssessment> {
-    // Concorrência e bloqueio de edição direta de registro assinado
-    if (assessment.id) {
-      const { data: remote } = await supabase
-        .from("musicotherapy_assessments")
-        .select("status, version")
-        .eq("id", assessment.id)
-        .maybeSingle();
+  saveAssessment: (assessment: Omit<MusicotherapyAssessment, "created_at" | "updated_at">) =>
+    saveVersioned("musicotherapy_assessments", assessment) as Promise<MusicotherapyAssessment>,
 
-      if (remote) {
-        if (remote.status === "signed" && assessment.status !== "signed") {
-          throw new Error("Registro de avaliação já finalizado. Utilize versionamento/reavaliação para novas etapas.");
-        }
-        if (remote.version > assessment.version) {
-          throw new Error("Conflito de concorrência: Esta avaliação foi atualizada em outro dispositivo.");
-        }
-      }
-    }
-
-    const updated: MusicotherapyAssessment = {
-      ...assessment,
-      version: assessment.version || 1,
-      updated_at: new Date().toISOString(),
-    };
-
-    const { error } = await supabase.from("musicotherapy_assessments").upsert(updated);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: assessment.status === "signed" ? "CLINICAL_SESSION_FINALIZED" : "RECORD_UPDATED",
-      entityType: "musicotherapy_assessment",
-      entityId: updated.id,
-      afterData: { status: updated.status, version: updated.version },
-      source: "musicotherapyService.saveAssessment",
-    });
-
-    return updated;
+  // Plano e metas -------------------------------------------------------
+  async getPlan(caseId: string): Promise<MusicotherapyPlan | null> {
+    return run<MusicotherapyPlan>(
+      supabase.from("musicotherapy_plans").select("*").eq("case_id", caseId).eq("status", "active")
+        .order("created_at", { ascending: false }).limit(1).maybeSingle()
+    );
   },
 
-  // ------------------------------------------------------------------
-  // 5. PLANOS TERAPÊUTICOS E METAS
-  // ------------------------------------------------------------------
-  async getPlans(caseId: string): Promise<MusicotherapyPlan[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_plans")
-        .select("*")
-        .eq("case_id", caseId)
-        .order("start_date", { ascending: false });
-      if (error) throw error;
-      return (data || []) as MusicotherapyPlan[];
-    } catch {
-      return [];
-    }
+  savePlan: (plan: Omit<MusicotherapyPlan, "created_at" | "updated_at">) =>
+    saveVersioned("musicotherapy_plans", { ...plan, updated_at: new Date().toISOString() }) as Promise<MusicotherapyPlan>,
+
+  async getGoals(caseId: string): Promise<MusicotherapyGoal[]> {
+    return (await run<MusicotherapyGoal[]>(
+      supabase.from("musicotherapy_goals").select("*").eq("case_id", caseId).order("created_at")
+    )) ?? [];
   },
 
-  async savePlan(plan: MusicotherapyPlan, actorUserId?: string): Promise<MusicotherapyPlan> {
-    const updated: MusicotherapyPlan = {
-      ...plan,
-      updated_at: new Date().toISOString(),
-    };
-
-    const { error } = await supabase.from("musicotherapy_plans").upsert(updated);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_UPDATED",
-      entityType: "musicotherapy_plan",
-      entityId: updated.id,
-      afterData: { status: updated.status, version: updated.version },
-      source: "musicotherapyService.savePlan",
-    });
-
-    return updated;
+  async saveGoal(goal: MusicotherapyGoal): Promise<MusicotherapyGoal> {
+    const saved = await run<MusicotherapyGoal>(supabase.from("musicotherapy_goals").upsert(goal).select().single());
+    await audit("RECORD_UPDATED", "musicotherapy_goals", goal.id, { status: goal.status });
+    return saved!;
   },
 
-  async getGoals(planId: string): Promise<MusicotherapyGoal[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_goals")
-        .select("*")
-        .eq("plan_id", planId);
-      if (error) throw error;
-      return (data || []) as MusicotherapyGoal[];
-    } catch {
-      return [];
-    }
+  // Sessões -------------------------------------------------------------
+  async getSessions(caseId: string): Promise<MusicTherapySession[]> {
+    const rows = await run<ClinicalSessionRecord[]>(
+      supabase.from("musicotherapy_sessions").select("*").eq("case_id", caseId).order("session_number")
+    );
+    return (rows ?? []).map(rowToSession);
   },
 
-  async saveGoal(goal: MusicotherapyGoal, actorUserId?: string): Promise<MusicotherapyGoal> {
-    const { error } = await supabase.from("musicotherapy_goals").upsert(goal);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_UPDATED",
-      entityType: "musicotherapy_goal",
-      entityId: goal.id,
-      afterData: { domain: goal.domain, status: goal.status },
-      source: "musicotherapyService.saveGoal",
-    });
-
-    return goal;
+  async saveSession(session: MusicTherapySession, c: MusicotherapyCase, sign: boolean): Promise<MusicTherapySession> {
+    const saved = await saveVersioned<any>("musicotherapy_sessions", sessionToRow(session, c, sign));
+    return rowToSession(saved as ClinicalSessionRecord);
   },
 
-  // ------------------------------------------------------------------
-  // 6. SESSÕES CLÍNICAS (DRAFTS, CONCORRÊNCIA, FINALIZAÇÃO E ADENDOS)
-  // ------------------------------------------------------------------
-  async getSessions(caseId: string): Promise<ClinicalSessionRecord[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_sessions")
-        .select("*")
-        .eq("case_id", caseId)
-        .order("date", { ascending: false });
-      if (error) throw error;
-      return (data || []) as ClinicalSessionRecord[];
-    } catch {
-      return [];
-    }
-  },
-
-  async getSessionById(sessionId: string): Promise<ClinicalSessionRecord | null> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_sessions")
-        .select("*")
-        .eq("id", sessionId)
-        .maybeSingle();
-      if (error || !data) return null;
-      return data as ClinicalSessionRecord;
-    } catch {
-      return null;
-    }
-  },
-
-  /**
-   * Salva sessão em modo Rascunho (Draft) ou Atualização com controle otimista de concorrência
-   */
-  async saveSession(session: ClinicalSessionRecord, actorUserId?: string): Promise<ClinicalSessionRecord> {
-    // 1. Verificação de concorrência e estado remoto
-    if (session.id) {
-      const remote = await this.getSessionById(session.id);
-      if (remote) {
-        // Bloqueio de alteração direta após finalização pelo profissional
-        if (remote.status === "signed") {
-          throw new Error("Este registro clínico já está finalizado. Utilize o fluxo de Adendo/Retificação para correções.");
-        }
-        // Detecção de concorrência entre múltiplos dispositivos
-        if (remote.version > session.version) {
-          throw new Error("Conflito de concorrência detectado: O registro foi alterado em outro dispositivo. Recarregue os dados antes de salvar.");
-        }
-      }
-    }
-
-    const nextVersion = (session.version || 1) + 1;
-    const updated: ClinicalSessionRecord = {
-      ...session,
-      version: nextVersion,
-      updated_at: new Date().toISOString(),
-    };
-
-    const { error } = await supabase.from("musicotherapy_sessions").upsert(updated);
-    if (error) throw error;
-
-    // Se persistência confirmada no Supabase, limpa rascunho temporário de digitação
-    if (actorUserId && session.id) {
-      ScopedDraftManager.clearDraft(actorUserId, session.id);
-    }
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_UPDATED",
-      entityType: "musicotherapy_session",
-      entityId: updated.id,
-      afterData: {
-        session_number: updated.session_number,
-        date: updated.date,
-        status: updated.status,
-        version: updated.version,
-      },
-      source: "musicotherapyService.saveSession",
-    });
-
-    return updated;
-  },
-
-  /**
-   * Finalização oficial do registro clínico pelo usuário autenticado
-   * Nomenclatura corrigida: Finalização do registro (sem promessa de ICP-Brasil)
-   */
-  async finalizeSession(sessionId: string, professionalId: string, professionalName: string): Promise<ClinicalSessionRecord> {
-    const existing = await this.getSessionById(sessionId);
-    if (!existing) {
-      throw new Error("Sessão não encontrada para finalização.");
-    }
-    if (existing.status === "signed") {
-      throw new Error("A sessão já se encontra finalizada.");
-    }
-
-    const now = new Date().toISOString();
-    const finalizedRecord: ClinicalSessionRecord = {
-      ...existing,
-      status: "signed",
-      signed_by: professionalId,
-      signed_at: now,
-      finalized_by: professionalId,
-      finalized_at: now,
-      version: (existing.version || 1) + 1,
-      updated_at: now,
-    };
-
-    const { error } = await supabase
-      .from("musicotherapy_sessions")
-      .update({
-        status: "signed",
-        signed_by: professionalId,
-        signed_at: now,
-        version: finalizedRecord.version,
-        updated_at: now,
-      })
-      .eq("id", sessionId);
-
-    if (error) throw error;
-
-    // Limpa draft temporário local
-    ScopedDraftManager.clearDraft(professionalId, sessionId);
-
-    await auditService.log({
-      actorUserId: professionalId,
-      action: "CLINICAL_SESSION_FINALIZED",
-      entityType: "musicotherapy_sessions",
-      entityId: sessionId,
-      afterData: {
-        status: "signed",
-        version: finalizedRecord.version,
-        finalized_by: professionalId,
-        finalized_by_name: professionalName,
-        finalized_at: now,
-      },
-      source: "musicotherapyService.finalizeSession",
-    });
-
-    return finalizedRecord;
-  },
-
-  /**
-   * Adiciona Adendo ou Retificação Clínica a uma sessão finalizada
-   */
-  async addAddendum(addendum: MusicotherapySessionAddendum, actorUserId?: string): Promise<MusicotherapySessionAddendum> {
-    const { error } = await supabase.from("musicotherapy_session_addenda").insert(addendum);
-    if (error) throw error;
-
-    // Atualiza status da sessão para registrar que possui adendo
-    await supabase
-      .from("musicotherapy_sessions")
-      .update({ status: "corrected_by_addendum", updated_at: new Date().toISOString() })
-      .eq("id", addendum.session_id);
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_CREATED",
-      entityType: "musicotherapy_session_addendum",
-      entityId: addendum.id,
-      afterData: {
-        session_id: addendum.session_id,
-        version_number: addendum.version_number,
-        reason: addendum.reason,
-      },
-      source: "musicotherapyService.addAddendum",
-    });
-
-    return addendum;
+  /** Só rascunhos: o banco recusa apagar sessão assinada. */
+  async deleteDraftSession(sessionId: string): Promise<void> {
+    const gone = await run<{ id: string }[]>(
+      supabase.from("musicotherapy_sessions").delete().eq("id", sessionId).select("id")
+    );
+    if (!gone?.length) throw new Error(STALE);
+    await audit("RECORD_DELETED", "musicotherapy_sessions", sessionId);
   },
 
   async getAddenda(sessionId: string): Promise<MusicotherapySessionAddendum[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_session_addenda")
-        .select("*")
-        .eq("session_id", sessionId)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return (data || []) as MusicotherapySessionAddendum[];
-    } catch {
-      return [];
-    }
+    return (await run<MusicotherapySessionAddendum[]>(
+      supabase.from("musicotherapy_session_addenda").select("*").eq("session_id", sessionId).order("version_number")
+    )) ?? [];
   },
 
-  // ------------------------------------------------------------------
-  // 7. INTERVENÇÃO ADMINISTRATIVA DO SUPERADMIN (COM MOTIVO E AUDITORIA)
-  // Preserva autor clínico original (created_by, professional_id, signed_by)
-  // ------------------------------------------------------------------
-  async applySuperAdminClinicalCorrection(params: {
-    sessionId: string;
-    superAdminUserId: string;
-    interventionReason: string;
-    technicalFixes: {
-      patient_id?: string;
-      plan_id?: string;
-      session_number?: number;
-      date?: string;
-      location?: any;
-    };
-  }): Promise<ClinicalSessionRecord> {
-    if (!params.interventionReason || params.interventionReason.trim().length < 5) {
-      throw new Error("O Superadmin deve obrigatoriamente fornecer o motivo da intervenção administrativa.");
-    }
-
-    const current = await this.getSessionById(params.sessionId);
-    if (!current) throw new Error("Sessão não encontrada.");
-
-    const now = new Date().toISOString();
-    const patchPayload = {
-      ...params.technicalFixes,
-      administrative_intervention: true,
-      intervention_reason: params.interventionReason,
-      intervention_by: params.superAdminUserId,
-      intervention_at: now,
-      version: (current.version || 1) + 1,
-      updated_at: now,
-    };
-
-    const { error } = await supabase
-      .from("musicotherapy_sessions")
-      .update(patchPayload)
-      .eq("id", params.sessionId);
-
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId: params.superAdminUserId,
-      action: "SUPERADMIN_RECORD_CORRECTED",
-      entityType: "musicotherapy_sessions",
-      entityId: params.sessionId,
-      beforeData: { version: current.version },
-      afterData: {
-        reason: params.interventionReason,
-        version: patchPayload.version,
-        original_professional_id: current.professional_id,
-        superadmin_actor: params.superAdminUserId,
-      },
-      source: "musicotherapyService.applySuperAdminClinicalCorrection",
-    });
-
-    return { ...current, ...patchPayload } as ClinicalSessionRecord;
+  /** Número e cópia da sessão original são preenchidos pelo banco. */
+  async addAddendum(
+    addendum: Pick<MusicotherapySessionAddendum, "id" | "session_id" | "addendum_text" | "reason" | "author_id" | "author_name">
+  ): Promise<MusicotherapySessionAddendum> {
+    const saved = await run<MusicotherapySessionAddendum>(
+      supabase.from("musicotherapy_session_addenda").insert(addendum).select().single()
+    );
+    await audit("RECORD_CREATED", "musicotherapy_session_addenda", addendum.id, { session_id: addendum.session_id });
+    return saved!;
   },
 
-  // ------------------------------------------------------------------
-  // 8. INDICADORES CLÍNICOS
-  // ------------------------------------------------------------------
-  async getIndicators(caseId: string): Promise<MusicotherapyIndicator[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_indicators")
-        .select("*")
-        .eq("case_id", caseId)
-        .order("date", { ascending: true });
-      if (error) throw error;
-      return (data || []) as MusicotherapyIndicator[];
-    } catch {
-      return [];
-    }
-  },
-
-  async recordIndicator(indicator: MusicotherapyIndicator, actorUserId?: string): Promise<MusicotherapyIndicator> {
-    const { error } = await supabase.from("musicotherapy_indicators").insert(indicator);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_CREATED",
-      entityType: "musicotherapy_indicator",
-      entityId: indicator.id,
-      afterData: { name: indicator.name, date: indicator.date },
-      source: "musicotherapyService.recordIndicator",
-    });
-
-    return indicator;
-  },
-
-  // ------------------------------------------------------------------
-  // 9. DOCUMENTOS & ANEXOS PRIVADOS (STORAGE PRIVADO)
-  // ------------------------------------------------------------------
+  // Documentos ----------------------------------------------------------
   async getDocuments(caseId: string): Promise<MusicotherapyDocument[]> {
+    return (await run<MusicotherapyDocument[]>(
+      supabase.from("musicotherapy_documents").select("*").eq("case_id", caseId).order("uploaded_at", { ascending: false })
+    )) ?? [];
+  },
+
+  async uploadDocument(
+    c: MusicotherapyCase,
+    file: File,
+    meta: { title: string; category: MusicotherapyDocument["category"]; notes?: string }
+  ): Promise<MusicotherapyDocument> {
+    if (!DOCUMENT_TYPES.includes(file.type)) throw new Error("Envie um arquivo PDF, PNG ou JPEG.");
+    if (file.size > DOCUMENT_MAX_BYTES) throw new Error("O arquivo passa de 25 MB.");
+    const id = crypto.randomUUID();
+    const path = `${c.id}/${id}/${storageName(file.name)}`;
+    const files = supabase.storage.from(BUCKET);
+    await run(files.upload(path, file, { contentType: file.type }));
     try {
-      const { data, error } = await supabase
-        .from("musicotherapy_documents")
-        .select("*")
-        .eq("case_id", caseId)
-        .order("uploaded_at", { ascending: false });
-      if (error) throw error;
-      return (data || []) as MusicotherapyDocument[];
-    } catch {
-      return [];
+      const saved = await run<MusicotherapyDocument>(
+        supabase.from("musicotherapy_documents").insert({
+          id,
+          case_id: c.id,
+          patient_id: c.patient_id,
+          title: meta.title,
+          category: meta.category,
+          file_name: file.name,
+          file_path: path,
+          file_size: file.size,
+          mime_type: file.type,
+          uploaded_by: c.professional_id,
+          notes: meta.notes || null,
+        }).select().single()
+      );
+      await audit("RECORD_CREATED", "musicotherapy_documents", id, { category: meta.category });
+      return saved!;
+    } catch (e) {
+      // Sem a linha na tabela o arquivo ficaria guardado sem ninguém ver.
+      await files.remove([path]).catch(() => {});
+      throw e;
     }
   },
 
-  async saveDocumentMetadata(doc: MusicotherapyDocument, actorUserId?: string): Promise<MusicotherapyDocument> {
-    const { error } = await supabase.from("musicotherapy_documents").upsert(doc);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_CREATED",
-      entityType: "musicotherapy_document",
-      entityId: doc.id,
-      afterData: { title: doc.title, category: doc.category, is_private: true },
-      source: "musicotherapyService.saveDocumentMetadata",
-    });
-
-    return doc;
+  /** O arquivo sai primeiro: se falhar, o documento continua na lista e dá para tentar de novo. */
+  async deleteDocument(doc: MusicotherapyDocument): Promise<void> {
+    await run(supabase.storage.from(BUCKET).remove([doc.file_path]));
+    await run(supabase.from("musicotherapy_documents").delete().eq("id", doc.id));
+    await audit("RECORD_DELETED", "musicotherapy_documents", doc.id);
   },
 
-  /**
-   * Gera URL assinada temporária (Signed URL) para visualização privada de documento clínico
-   * NUNCA retorna URL pública permanente
-   */
-  async getPrivateDocumentSignedUrl(filePath: string, expiresInSeconds: number = 3600): Promise<string | null> {
-    try {
-      const { data, error } = await supabase.storage
-        .from("musicotherapy-documents-private")
-        .createSignedUrl(filePath, expiresInSeconds);
-
-      if (error || !data?.signedUrl) {
-        console.warn("[MT Service] Falha ao obter Signed URL segura:", error?.message);
-        return null;
-      }
-      return data.signedUrl;
-    } catch {
-      return null;
-    }
+  /** Endereço temporário (1 minuto). Com download, o navegador baixa em vez de abrir. */
+  async getDocumentUrl(doc: MusicotherapyDocument, download: boolean): Promise<string> {
+    const data = await run<{ signedUrl: string }>(
+      supabase.storage.from(BUCKET).createSignedUrl(doc.file_path, 60, download ? { download: doc.file_name } : undefined)
+    );
+    if (!data?.signedUrl) throw new Error("O servidor não liberou o arquivo.");
+    await audit("VIEW_SENSITIVE", "musicotherapy_documents", doc.id);
+    return data.signedUrl;
   },
 
-  // ------------------------------------------------------------------
-  // 10. CONVÊNIO / ADMINISTRAÇÃO
-  // ------------------------------------------------------------------
-  async getInsuranceRecords(caseId: string): Promise<MusicotherapyInsuranceRecord[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_insurance_records")
-        .select("*")
-        .eq("case_id", caseId);
-      if (error) throw error;
-      return (data || []) as MusicotherapyInsuranceRecord[];
-    } catch {
-      return [];
-    }
+  // Relatórios ----------------------------------------------------------
+  async getLatestReport(caseId: string): Promise<MusicotherapyReportVersion | null> {
+    return run<MusicotherapyReportVersion>(
+      supabase.from("musicotherapy_reports").select("*").eq("case_id", caseId)
+        .order("version", { ascending: false }).limit(1).maybeSingle()
+    );
   },
 
-  async saveInsuranceRecord(record: MusicotherapyInsuranceRecord, actorUserId?: string): Promise<MusicotherapyInsuranceRecord> {
-    const updated = { ...record, updated_at: new Date().toISOString() };
-    const { error } = await supabase.from("musicotherapy_insurance_records").upsert(updated);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_UPDATED",
-      entityType: "musicotherapy_insurance_record",
-      entityId: updated.id,
-      afterData: { operator: updated.operator, status: updated.status },
-      source: "musicotherapyService.saveInsuranceRecord",
-    });
-
-    return updated;
-  },
-
-  // ------------------------------------------------------------------
-  // 11. RELATÓRIOS LONGITUDINAIS & HISTÓRICO DE VERSÕES
-  // ------------------------------------------------------------------
-  async getReportVersions(caseId: string): Promise<MusicotherapyReportVersion[]> {
-    try {
-      const { data, error } = await supabase
-        .from("musicotherapy_reports")
-        .select("*")
-        .eq("case_id", caseId)
-        .order("version", { ascending: false });
-      if (error) throw error;
-      return (data || []) as MusicotherapyReportVersion[];
-    } catch {
-      return [];
-    }
-  },
-
-  async saveReportVersion(report: MusicotherapyReportVersion, actorUserId?: string): Promise<MusicotherapyReportVersion> {
-    const { error } = await supabase.from("musicotherapy_reports").upsert(report);
-    if (error) throw error;
-
-    await auditService.log({
-      actorUserId,
-      action: "RECORD_CREATED",
-      entityType: "musicotherapy_report_version",
-      entityId: `${report.report_id}_v${report.version}`,
-      afterData: { version: report.version, period_start: report.period_start, period_end: report.period_end },
-      source: "musicotherapyService.saveReportVersion",
-    });
-
-    return report;
-  },
-
-  // ------------------------------------------------------------------
-  // 12. OPERAÇÕES DE ENCERRAMENTO DE SESSÃO / LOGOUT
-  // ------------------------------------------------------------------
-  clearUserSessionData(userId: string): void {
-    ScopedDraftManager.clearAllUserDrafts(userId);
-    auditService.clearLocalCache();
+  /** Cada exportação vira uma versão nova, que não pode ser alterada. */
+  async saveReport(report: Omit<MusicotherapyReportVersion, "generated_at">): Promise<MusicotherapyReportVersion> {
+    const saved = await run<MusicotherapyReportVersion>(supabase.from("musicotherapy_reports").insert(report).select().single());
+    await audit("GENERATE_REPORT", "musicotherapy_reports", report.report_id, { version: report.version });
+    return saved!;
   },
 };

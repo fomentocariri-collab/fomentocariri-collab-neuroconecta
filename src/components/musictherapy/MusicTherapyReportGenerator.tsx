@@ -13,123 +13,109 @@ import {
   Filter,
   Target
 } from "lucide-react";
-import { MusicotherapyCase, MusicotherapyGoal } from "../../types/musicotherapy";
+import { MusicotherapyCase, MusicotherapyGoal, MusicotherapyReportVersion } from "../../types/musicotherapy";
 import { MusicTherapySession } from "../../types";
 import { jsPDF } from "jspdf";
+import { isSigned, localDate } from "../../data/musicTherapyData";
+import { useClinicalData } from "../../hooks/useClinicalData";
+import { musicotherapyService } from "../../services/musicotherapyService";
+import { notifyNotSaved } from "../../utils/saveNotice";
+import { ClinicalLoadGate } from "./ClinicalLoadGate";
+
+const DIAGNOSIS_LABELS: Record<string, string> = {
+  laudo_formal: "Laudo Médico Formal (TEA)",
+  investigacao: "Em Avaliação Multidisciplinar",
+  autodiagnosticado: "Identificação Neurodivergente",
+};
+const day = (iso?: string | null) => (iso ? iso.split("-").reverse().join("/") : "Não informada");
 
 interface MusicTherapyReportGeneratorProps {
   currentCase: MusicotherapyCase;
-  sessions?: MusicTherapySession[];
+  sessions: MusicTherapySession[];
   isDark?: boolean;
 }
 
 export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorProps> = ({
   currentCase,
-  sessions: propSessions,
+  sessions,
   isDark = true,
 }) => {
   const [periodStart, setPeriodStart] = useState<string>(
-    currentCase.start_date || "2026-02-10"
+    currentCase.start_date
   );
   const [periodEnd, setPeriodEnd] = useState<string>(
-    new Date().toISOString().split("T")[0]
+    localDate()
   );
 
-  // Carregar metas reais do PTS
-  const [goals, setGoals] = useState<MusicotherapyGoal[]>([]);
+  const { data, setData, state, reload } = useClinicalData<{
+    goals: MusicotherapyGoal[];
+    last: MusicotherapyReportVersion | null;
+    assessments: number;
+  }>(
+    currentCase.id,
+    async () => {
+      const [goals, last, assessments] = await Promise.all([
+        musicotherapyService.getGoals(currentCase.id),
+        musicotherapyService.getLatestReport(currentCase.id),
+        musicotherapyService.getAssessments(currentCase.id),
+      ]);
+      return { goals, last, assessments: assessments.length };
+    },
+    { goals: [], last: null, assessments: 0 }
+  );
+  const { goals, last } = data;
 
+  const periodSessions = useMemo(
+    () => sessions.filter((s) => isSigned(s) && s.date >= periodStart && s.date <= periodEnd),
+    [sessions, periodStart, periodEnd]
+  );
+
+  const [clinicalSynthesis, setClinicalSynthesis] = useState("");
+  const [recommendations, setRecommendations] = useState("");
+
+  // Parte do último relatório exportado, se houver.
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(`neuroconecta_mt_goals_${currentCase.id}`);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setGoals(parsed);
-          return;
-        }
-      }
-    } catch {}
+    if (state !== "ready" || !last) return;
+    setClinicalSynthesis(last.professional_synthesis);
+    setRecommendations(last.recommendations_continuity);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
 
-    // Metas padrão do caso
-    setGoals([
-      {
-        id: "goal-01",
-        plan_id: `plan-${currentCase.id}`,
-        case_id: currentCase.id,
-        patient_id: currentCase.patient_id,
-        domain: "interacao_social",
-        description: "Alternar turnos musicais (tocar e aguardar) em atividade percussiva estruturada.",
-        baseline: "Sustenta até 2 turnos com mediação física direta.",
-        target: "Realizar 6 turnos alternados consecutivos com apoio verbal mínimo ou visual.",
-        status: "active",
-        start_date: "2026-02-15",
-        professional_id: currentCase.professional_id,
-      },
-      {
-        id: "goal-02",
-        plan_id: `plan-${currentCase.id}`,
-        case_id: currentCase.id,
-        patient_id: currentCase.patient_id,
-        domain: "comunicacao",
-        description: "Expressar intenção comunicativa de escolha entre 2 instrumentos musicais.",
-        baseline: "Pega impulsivamente sem apontar ou vocalizar.",
-        target: "Apontar espontaneamente ou vocalizar a sílaba inicial do instrumento desejado em 80% das oportunidades.",
-        status: "active",
-        start_date: "2026-02-15",
-        professional_id: currentCase.professional_id,
-      },
-      {
-        id: "goal-03",
-        plan_id: `plan-${currentCase.id}`,
-        case_id: currentCase.id,
-        patient_id: currentCase.patient_id,
-        domain: "resposta_sensorial",
-        description: "Permanecer na sala tolerando sons de intensidade moderada (até 65 dB) sem sobrecarga sensorial.",
-        baseline: "Apresenta desconforto auditivo e cobre ouvidos após 5 minutos.",
-        target: "Permanecer regulado por 20 minutos com acomodações sonoras previsíveis.",
-        status: "partially_achieved",
-        start_date: "2026-02-15",
-        professional_id: currentCase.professional_id,
-      },
-    ]);
-  }, [currentCase.id]);
-
-  // Carregar sessões reais no período
-  const periodSessions = useMemo(() => {
-    let list: MusicTherapySession[] = [];
-    if (propSessions && Array.isArray(propSessions)) {
-      list = propSessions;
-    } else {
-      try {
-        const stored = localStorage.getItem("neuroconecta_musictherapy_sessions");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed)) list = parsed;
-        }
-      } catch {}
-    }
-
-    const cName = currentCase.patient_name.toLowerCase().trim();
-    return list.filter((s) => {
-      const matchName = !s.patientName || s.patientName.toLowerCase().trim().includes(cName) || cName.includes(s.patientName.toLowerCase().trim());
-      if (!matchName) return false;
-      if (s.date && (s.date < periodStart || s.date > periodEnd)) return false;
-      return true;
-    });
-  }, [propSessions, currentCase.patient_name, periodStart, periodEnd]);
-
-  const [clinicalSynthesis, setClinicalSynthesis] = useState(
-    "Durante o período acompanhado, o paciente demonstrou evolução em suas respostas de reciprocidade comunicativa e regulação sensorial através de experiências sonoro-musicais estruturadas. Observou-se ampliação no tempo de atenção conjunta com instrumentos acústicos afinados, além da emergência de turnos alternados em atividades de dueto. O uso de rituais sonoros de abertura e desaceleração mostrou-se eficaz na sustentação do estado de autorregulação."
-  );
-
-  const [recommendations, setRecommendations] = useState(
-    "1. Continuidade do atendimento de musicoterapia em frequência semanal (50 min);\n2. Manutenção de acomodações acústicas na sala de aula (antecipação de ruídos fortes, pausas sonoras);\n3. Compartilhamento das canções de transição com a equipe pedagógica e mediadores escolares."
-  );
+  const diagnosis = DIAGNOSIS_LABELS[currentCase.patient_diagnosis_status ?? ""] ?? "Não informado";
+  const register = currentCase.professional_register || "Registro não informado";
 
   const [isGenerating, setIsGenerating] = useState(false);
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     setIsGenerating(true);
+    // Primeiro registra a versão: o PDF entregue tem de existir também no prontuário.
+    try {
+      const saved = await musicotherapyService.saveReport({
+        report_id: crypto.randomUUID(),
+        version: (last?.version ?? 0) + 1,
+        patient_id: currentCase.patient_id,
+        patient_name: currentCase.patient_name,
+        case_id: currentCase.id,
+        period_start: periodStart,
+        period_end: periodEnd,
+        generated_by: currentCase.professional_id,
+        status: "signed",
+        professional_synthesis: clinicalSynthesis.trim(),
+        recommendations_continuity: recommendations.trim(),
+        included_sections: ["identificacao", "responsavel", "plano", "parecer", "recomendacoes"],
+        provenance_summary: {
+          evaluations_count: data.assessments,
+          plans_count: goals.length ? 1 : 0,
+          sessions_count: periodSessions.length,
+          indicators_count: 0,
+        },
+      });
+      setData((prev) => ({ ...prev, last: saved }));
+    } catch (e) {
+      notifyNotSaved("Relatório de musicoterapia", `${e instanceof Error ? e.message : ""} O PDF não foi gerado.`.trim());
+      setIsGenerating(false);
+      return;
+    }
     try {
       const doc = new jsPDF({
         orientation: "portrait",
@@ -175,11 +161,11 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
       doc.setTextColor(51, 65, 85);
       doc.text(`Nome: ${currentCase.patient_name}`, margin, y);
       y += 4;
-      doc.text(`Data de Nasc.: ${currentCase.patient_birth_date || "Não informada"} | Pronomes: ${currentCase.patient_pronouns || "ele/dele"}`, margin, y);
+      doc.text(`Data de Nasc.: ${day(currentCase.patient_birth_date)} | Pronomes: ${currentCase.patient_pronouns || "Não informados"}`, margin, y);
       y += 4;
-      doc.text(`CIPTEA / Reg.: ${currentCase.patient_ciptea || "CIPTEA-CE 2026/089"} | Diagnóstico: Laudo Médico Formal (TEA)`, margin, y);
+      doc.text(`CIPTEA / Reg.: ${currentCase.patient_ciptea || "Não informada"} | Diagnóstico: ${diagnosis}`, margin, y);
       y += 4;
-      doc.text(`Período de Referência: ${periodStart} a ${periodEnd} (${periodSessions.length} sessões realizadas)`, margin, y);
+      doc.text(`Período de Referência: ${day(periodStart)} a ${day(periodEnd)} (${periodSessions.length} sessões assinadas)`, margin, y);
       y += 6;
 
       // 2. Responsável Técnico
@@ -194,7 +180,7 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
       doc.setTextColor(51, 65, 85);
       doc.text(`Musicoterapeuta: ${currentCase.professional_name}`, margin, y);
       y += 4;
-      doc.text(`Habilitação Profissional: ${currentCase.professional_register || "CBO 2263-05 / UBAM 0341"}`, margin, y);
+      doc.text(`Habilitação Profissional: ${register}`, margin, y);
       y += 6;
 
       // 3. Metas do PTS-MT (Reais e Dinâmicas)
@@ -263,7 +249,7 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
-      doc.text(currentCase.professional_register || "CBO 2263-05 (Musicoterapeuta)", pageWidth / 2, y, { align: "center" });
+      doc.text(register, pageWidth / 2, y, { align: "center" });
       y += 3.5;
       doc.text(`Documento emitido eletronicamente via NeuroConecta em ${new Date().toLocaleDateString("pt-BR")}`, pageWidth / 2, y, { align: "center" });
 
@@ -282,6 +268,7 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
   };
 
   return (
+    <ClinicalLoadGate state={state} onRetry={reload}>
     <div className="space-y-6">
       {/* Header */}
       <div className={`p-6 rounded-2xl border shadow-sm ${
@@ -318,8 +305,9 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
             <button
               type="button"
               onClick={handleDownloadPdf}
-              disabled={isGenerating}
-              className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm"
+              disabled={isGenerating || !clinicalSynthesis.trim()}
+              title={clinicalSynthesis.trim() ? undefined : "Escreva o parecer clínico para exportar"}
+              className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{isGenerating ? "Gerando PDF..." : "Exportar PDF Oficial"}</span>
@@ -379,7 +367,7 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
               Emissão: {new Date().toLocaleDateString("pt-BR")}
             </span>
             <span className="text-[10px] text-teal-400 font-mono">
-              Autenticação: MT-{currentCase.id.substring(0, 8).toUpperCase()}
+              {last ? `Última versão exportada: ${last.version}` : "Ainda não exportado"}
             </span>
           </div>
         </div>
@@ -396,23 +384,23 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
             </div>
             <div>
               <span className="text-slate-500 block">Data de Nascimento:</span>
-              <span className="text-slate-200">{currentCase.patient_birth_date || "12/04/2018"}</span>
+              <span className="text-slate-200">{day(currentCase.patient_birth_date)}</span>
             </div>
             <div>
               <span className="text-slate-500 block">CIPTEA:</span>
-              <span className="text-slate-200">{currentCase.patient_ciptea || "CIPTEA-CE 2026/089"}</span>
+              <span className="text-slate-200">{currentCase.patient_ciptea || "Não informada"}</span>
             </div>
             <div>
               <span className="text-slate-500 block">Pronomes:</span>
-              <span className="text-slate-200">{currentCase.patient_pronouns || "ele/dele"}</span>
+              <span className="text-slate-200">{currentCase.patient_pronouns || "Não informados"}</span>
             </div>
             <div>
               <span className="text-slate-500 block">Diagnóstico:</span>
-              <span className="text-slate-200">TEA (Laudo Médico Formal)</span>
+              <span className="text-slate-200">{diagnosis}</span>
             </div>
             <div>
               <span className="text-slate-500 block">Início das Sessões:</span>
-              <span className="text-slate-200">{currentCase.start_date}</span>
+              <span className="text-slate-200">{day(currentCase.start_date)}</span>
             </div>
           </div>
         </div>
@@ -426,11 +414,8 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
             <div>
               <strong className="text-slate-200 text-sm block">{currentCase.professional_name}</strong>
               <span className="text-teal-400 text-xs font-semibold">
-                {currentCase.professional_register || "CBO 2263-05 / UBAM 0341"}
+                {register}
               </span>
-            </div>
-            <div className="text-right text-[11px] text-slate-400">
-              <span>Especialização em Musicoterapia & Neurodesenvolvimento</span>
             </div>
           </div>
         </div>
@@ -477,6 +462,7 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
             rows={4}
             value={clinicalSynthesis}
             onChange={(e) => setClinicalSynthesis(e.target.value)}
+            placeholder="Escreva o parecer clínico do período."
             className="w-full p-3 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 leading-relaxed focus:outline-none focus:border-teal-500"
           />
         </div>
@@ -490,6 +476,7 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
             rows={3}
             value={recommendations}
             onChange={(e) => setRecommendations(e.target.value)}
+            placeholder="Escreva as recomendações."
             className="w-full p-3 bg-slate-900 border border-slate-800 rounded-xl text-slate-200 leading-relaxed focus:outline-none focus:border-teal-500"
           />
         </div>
@@ -498,15 +485,16 @@ export const MusicTherapyReportGenerator: React.FC<MusicTherapyReportGeneratorPr
         <div className="pt-6 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-2 text-emerald-400 font-semibold">
             <ShieldCheck className="w-5 h-5 text-emerald-400" />
-            <span>Documento assinado eletronicamente com integridade e rastreabilidade na Plataforma NeuroConecta.</span>
+            <span>Cada PDF exportado fica registrado no prontuário como uma nova versão. Assine o documento antes de entregar.</span>
           </div>
 
           <div className="text-center sm:text-right border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-800">
             <div className="font-bold text-slate-200">{currentCase.professional_name}</div>
-            <div className="text-[11px] text-teal-400">{currentCase.professional_register || "CBO 2263-05"}</div>
+            <div className="text-[11px] text-teal-400">{register}</div>
           </div>
         </div>
       </div>
     </div>
+    </ClinicalLoadGate>
   );
 };

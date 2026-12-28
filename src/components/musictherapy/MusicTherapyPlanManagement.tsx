@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { 
   Target, 
   PlusCircle, 
@@ -21,6 +21,13 @@ import {
   GoalDomainKey
 } from "../../types/musicotherapy";
 import { musicotherapyService } from "../../services/musicotherapyService";
+<<<<<<< Updated upstream
+=======
+import { useClinicalData } from "../../hooks/useClinicalData";
+import { localDate } from "../../data/musicTherapyData";
+import { notifyNotSaved } from "../../utils/saveNotice";
+import { ClinicalLoadGate } from "./ClinicalLoadGate";
+>>>>>>> Stashed changes
 
 interface MusicTherapyPlanManagementProps {
   currentCase: MusicotherapyCase;
@@ -46,15 +53,34 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
   currentCase,
   isDark = true,
 }) => {
-  const [goals, setGoals] = useState<MusicotherapyGoal[]>([]);
+  const { data, setData, state, reload } = useClinicalData<{ plan: MusicotherapyPlan | null; goals: MusicotherapyGoal[] }>(
+    currentCase.id,
+    async () => {
+      const [plan, goals] = await Promise.all([
+        musicotherapyService.getPlan(currentCase.id),
+        musicotherapyService.getGoals(currentCase.id),
+      ]);
+      return { plan, goals };
+    },
+    { plan: null, goals: [] }
+  );
+  const { plan, goals } = data;
   const [showNewGoalModal, setShowNewGoalModal] = useState(false);
-  const [generalGoals, setGeneralGoals] = useState(
-    "Ampliar a reciprocidade comunicativa através da música, aumentar a tolerância ao ambiente acústico escolar e consolidar recursos lúdicos sonoros de autorregulação."
-  );
-  const [strategies, setStrategies] = useState(
-    "Técnicas de improvisação musical interativa, canções de transição estruturadas, exploração sensorial em xilofone/metalofone e desaceleração com tons binaurais suaves."
-  );
-  const [frequency, setFrequency] = useState("1 sessão semanal de 50 minutos");
+  const [saving, setSaving] = useState(false);
+  const [generalGoals, setGeneralGoals] = useState("");
+  const [strategies, setStrategies] = useState("");
+  const [frequency, setFrequency] = useState("");
+  const [reviewDate, setReviewDate] = useState("");
+
+  useEffect(() => {
+    if (state !== "ready" || !plan) return;
+    setGeneralGoals(plan.general_goals);
+    setStrategies(plan.strategies);
+    setFrequency(plan.frequency);
+    setReviewDate(plan.review_date);
+    // Só ao terminar de ler: salvar uma meta não pode desfazer o que está sendo digitado.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
 
   // Form states for new goal
   const [goalDomain, setGoalDomain] = useState<GoalDomainKey>("interacao_social");
@@ -64,125 +90,55 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
 
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadGoals();
-  }, [currentCase.id]);
+  const newPlanId = useRef(crypto.randomUUID());
+  const newGoalId = useRef(crypto.randomUUID());
 
-  const loadGoals = async () => {
-    const storageKey = `neuroconecta_mt_goals_${currentCase.id}`;
-    let loaded: MusicotherapyGoal[] = [];
+  const say = (message: string) => {
+    setFeedback(message);
+    setTimeout(() => setFeedback(null), 3000);
+  };
 
+  const failed = (what: string, e: unknown) =>
+    notifyNotSaved(what, `${e instanceof Error ? e.message : ""} O que você escreveu continua na tela.`.trim());
+
+  const savePlan = async (): Promise<MusicotherapyPlan> => {
+    const saved = await musicotherapyService.savePlan({
+      id: plan?.id ?? newPlanId.current,
+      case_id: currentCase.id,
+      patient_id: currentCase.patient_id,
+      professional_id: currentCase.professional_id,
+      start_date: plan?.start_date ?? localDate(),
+      review_date: reviewDate,
+      general_goals: generalGoals.trim(),
+      strategies: strategies.trim(),
+      frequency: frequency.trim(),
+      tracking_criteria: plan?.tracking_criteria ?? "",
+      status: "active",
+      version: plan?.version ?? 0,
+    });
+    setData((prev) => ({ ...prev, plan: saved }));
+    return saved;
+  };
+
+  const handleSavePlan = async () => {
+    setSaving(true);
     try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          loaded = parsed;
-        }
-      }
-    } catch {}
-
-    if (loaded.length === 0) {
-      try {
-        const remote = await musicotherapyService.getGoals(`plan-${currentCase.id}`);
-        if (remote && remote.length > 0) {
-          loaded = remote;
-        }
-      } catch {}
+      await savePlan();
+      say("Diretrizes do plano gravadas no banco.");
+    } catch (e) {
+      failed("Plano terapêutico", e);
+    } finally {
+      setSaving(false);
     }
-
-    if (loaded.length > 0) {
-      setGoals(loaded);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(loaded));
-      } catch {}
-      return;
-    }
-
-    // Seed inicial de metas se ainda não existirem
-    const defaultGoals: MusicotherapyGoal[] = [
-      {
-        id: "goal-01",
-        plan_id: `plan-${currentCase.id}`,
-        case_id: currentCase.id,
-        patient_id: currentCase.patient_id,
-        domain: "interacao_social",
-        description: "Alternar turnos musicais (tocar e aguardar) em atividade percussiva estruturada.",
-        baseline: "Sustenta até 2 turnos com mediação física direta.",
-        target: "Realizar 6 turnos alternados consecutivos com apoio verbal mínimo ou visual.",
-        status: "active",
-        start_date: "2026-02-15",
-        professional_id: currentCase.professional_id,
-      },
-      {
-        id: "goal-02",
-        plan_id: `plan-${currentCase.id}`,
-        case_id: currentCase.id,
-        patient_id: currentCase.patient_id,
-        domain: "comunicacao",
-        description: "Expressar intenção comunicativa de escolha entre 2 instrumentos musicais.",
-        baseline: "Pega impulsivamente sem apontar ou vocalizar.",
-        target: "Apontar espontaneamente ou vocalizar a sílaba inicial do instrumento desejado em 80% das oportunidades.",
-        status: "active",
-        start_date: "2026-02-15",
-        professional_id: currentCase.professional_id,
-      },
-      {
-        id: "goal-03",
-        plan_id: `plan-${currentCase.id}`,
-        case_id: currentCase.id,
-        patient_id: currentCase.patient_id,
-        domain: "resposta_sensorial",
-        description: "Permanecer na sala tolerando sons de intensidade moderada (até 65 dB) sem sobrecarga sensorial.",
-        baseline: "Apresenta desconforto auditivo e cobre ouvidos após 5 minutos.",
-        target: "Permanecer regulado por 20 minutos com acomodações sonoras previsíveis.",
-        status: "partially_achieved",
-        start_date: "2026-02-15",
-        professional_id: currentCase.professional_id,
-      },
-      {
-        id: "goal-04",
-        plan_id: `plan-${currentCase.id}`,
-        case_id: currentCase.id,
-        patient_id: currentCase.patient_id,
-        domain: "autorregulacao",
-        description: "Engajar-se no ritual de desaceleração sonora ao final da sessão.",
-        baseline: "Apresenta agitação motora na transição para finalizar o encontro.",
-        target: "Deitar ou sentar-se confortavelmente escutando canção de encerramento por 3 minutos.",
-        status: "achieved",
-        start_date: "2026-02-15",
-        professional_id: currentCase.professional_id,
-      },
-    ];
-
-    setGoals(defaultGoals);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(defaultGoals));
-    } catch {}
   };
 
   const handleAddGoal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!goalDescription.trim() || !goalBaseline.trim() || !goalTarget.trim()) return;
 
-    const newGoal: MusicotherapyGoal = {
-      id: `goal-${Date.now().toString(36)}`,
-      plan_id: `plan-${currentCase.id}`,
-      case_id: currentCase.id,
-      patient_id: currentCase.patient_id,
-      domain: goalDomain,
-      description: goalDescription.trim(),
-      baseline: goalBaseline.trim(),
-      target: goalTarget.trim(),
-      status: "active",
-      start_date: new Date().toISOString().split("T")[0],
-      professional_id: currentCase.professional_id,
-    };
-
-    const next = [...goals, newGoal];
-    setGoals(next);
-
+    setSaving(true);
     try {
+<<<<<<< Updated upstream
       localStorage.setItem(`neuroconecta_mt_goals_${currentCase.id}`, JSON.stringify(next));
       await musicotherapyService.saveGoal(newGoal, currentCase.professional_id);
     } catch {}
@@ -193,26 +149,63 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
     setGoalTarget("");
     setFeedback("Nova meta terapêutica adicionada ao plano.");
     setTimeout(() => setFeedback(null), 3000);
+=======
+      // Toda meta pertence a um plano; o primeiro é aberto junto com a primeira meta.
+      const owner = plan ?? (await savePlan());
+      const saved = await musicotherapyService.saveGoal({
+        id: newGoalId.current,
+        plan_id: owner.id,
+        case_id: currentCase.id,
+        patient_id: currentCase.patient_id,
+        domain: goalDomain,
+        description: goalDescription.trim(),
+        baseline: goalBaseline.trim(),
+        target: goalTarget.trim(),
+        status: "active",
+        start_date: localDate(),
+        professional_id: currentCase.professional_id,
+      });
+      setData((prev) => ({ ...prev, goals: [...prev.goals, saved] }));
+      newGoalId.current = crypto.randomUUID();
+      setShowNewGoalModal(false);
+      setGoalDescription("");
+      setGoalBaseline("");
+      setGoalTarget("");
+      say("Meta terapêutica gravada no banco.");
+    } catch (err) {
+      failed("Meta terapêutica", err);
+    } finally {
+      setSaving(false);
+    }
+>>>>>>> Stashed changes
   };
 
-  const handleToggleGoalStatus = async (goalId: string, currentStatus: MusicotherapyGoal["status"]) => {
-    const nextStatus: MusicotherapyGoal["status"] = 
-      currentStatus === "active" ? "partially_achieved" :
-      currentStatus === "partially_achieved" ? "achieved" : "active";
-
-    const next = goals.map(g => g.id === goalId ? { ...g, status: nextStatus } : g);
-    setGoals(next);
-
+  const handleToggleGoalStatus = async (goal: MusicotherapyGoal) => {
+    const status: MusicotherapyGoal["status"] =
+      goal.status === "active" ? "partially_achieved" :
+      goal.status === "partially_achieved" ? "achieved" : "active";
+    setSaving(true);
     try {
+<<<<<<< Updated upstream
       localStorage.setItem(`neuroconecta_mt_goals_${currentCase.id}`, JSON.stringify(next));
       const targetGoal = next.find(g => g.id === goalId);
       if (targetGoal) {
         await musicotherapyService.saveGoal(targetGoal, currentCase.professional_id);
       }
     } catch {}
+=======
+      const saved = await musicotherapyService.saveGoal({ ...goal, status });
+      setData((prev) => ({ ...prev, goals: prev.goals.map((g) => (g.id === saved.id ? saved : g)) }));
+    } catch (e) {
+      notifyNotSaved("Situação da meta", e instanceof Error ? e.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+>>>>>>> Stashed changes
   };
 
   return (
+    <ClinicalLoadGate state={state} onRetry={reload}>
     <div className="space-y-6">
       {/* Header do Plano Terapêutico Singular */}
       <div className={`p-6 rounded-2xl border shadow-sm ${
@@ -245,18 +238,53 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
 
         {/* Diretrizes Gerais do Plano */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-4 text-xs">
-          <div className={`p-3.5 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
-            <span className="text-slate-400 font-bold block mb-1">Objetivos Gerais Centrais:</span>
-            <p className="text-slate-200 text-[11px] leading-relaxed">{generalGoals}</p>
-          </div>
-          <div className={`p-3.5 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
-            <span className="text-slate-400 font-bold block mb-1">Estratégias Musico-Terapêuticas:</span>
-            <p className="text-slate-200 text-[11px] leading-relaxed">{strategies}</p>
-          </div>
-          <div className={`p-3.5 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
-            <span className="text-slate-400 font-bold block mb-1">Frequência & Previsão:</span>
-            <p className="text-teal-400 font-bold text-xs">{frequency}</p>
-            <span className="text-[10px] text-slate-400 block mt-1">Revisão semestral programada</span>
+          <label className="block">
+            <span className="text-slate-400 font-bold block mb-1">Objetivos gerais</span>
+            <textarea
+              rows={4}
+              value={generalGoals}
+              onChange={(e) => setGeneralGoals(e.target.value)}
+              placeholder="Ex.: ampliar a reciprocidade comunicativa através da música..."
+              className="w-full p-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 text-[11px] leading-relaxed focus:outline-none focus:border-teal-500"
+            />
+          </label>
+          <label className="block">
+            <span className="text-slate-400 font-bold block mb-1">Estratégias musicoterapêuticas</span>
+            <textarea
+              rows={4}
+              value={strategies}
+              onChange={(e) => setStrategies(e.target.value)}
+              placeholder="Ex.: improvisação musical interativa, canções de transição..."
+              className="w-full p-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 text-[11px] leading-relaxed focus:outline-none focus:border-teal-500"
+            />
+          </label>
+          <div className="space-y-2">
+            <label className="block">
+              <span className="text-slate-400 font-bold block mb-1">Frequência</span>
+              <input
+                value={frequency}
+                onChange={(e) => setFrequency(e.target.value)}
+                placeholder="Ex.: 1 sessão semanal de 50 minutos"
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
+              />
+            </label>
+            <label className="block">
+              <span className="text-slate-400 font-bold block mb-1">Próxima revisão</span>
+              <input
+                type="date"
+                value={reviewDate}
+                onChange={(e) => setReviewDate(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSavePlan}
+              className="w-full px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold rounded-xl disabled:opacity-50"
+            >
+              Salvar diretrizes
+            </button>
           </div>
         </div>
 
@@ -278,6 +306,7 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {goals.length === 0 && <p className="text-xs text-slate-400">Nenhuma meta cadastrada ainda.</p>}
           {goals.map((g) => {
             const domainInfo = DOMAIN_LABELS[g.domain] || DOMAIN_LABELS.outros;
             return (
@@ -293,7 +322,8 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
                       {domainInfo.label}
                     </span>
                     <button
-                      onClick={() => handleToggleGoalStatus(g.id, g.status)}
+                      disabled={saving}
+                      onClick={() => handleToggleGoalStatus(g)}
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase transition flex items-center gap-1 ${
                         g.status === "achieved"
                           ? "bg-emerald-950 text-emerald-300 border border-emerald-700"
@@ -327,7 +357,6 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
 
                 <div className="flex items-center justify-between text-[10px] text-slate-500 pt-3 mt-3 border-t border-slate-800">
                   <span>Iniciada em: {g.start_date}</span>
-                  <span className="text-teal-400/80 font-mono">ID: {g.id}</span>
                 </div>
               </div>
             );
@@ -406,6 +435,7 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
                 </button>
                 <button
                   type="submit"
+                  disabled={saving}
                   className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md"
                 >
                   Salvar Meta no Plano
@@ -416,5 +446,6 @@ export const MusicTherapyPlanManagement: React.FC<MusicTherapyPlanManagementProp
         </div>
       )}
     </div>
+    </ClinicalLoadGate>
   );
 };

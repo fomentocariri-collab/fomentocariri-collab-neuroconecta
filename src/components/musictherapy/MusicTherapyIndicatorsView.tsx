@@ -25,44 +25,24 @@ import {
   Radar 
 } from "recharts";
 import { MusicotherapyCase } from "../../types/musicotherapy";
-import { MusicTherapySession, MusicTherapyResponseKey } from "../../types";
+import { MusicTherapySession } from "../../types";
+import { isSigned } from "../../data/musicTherapyData";
 
 interface MusicTherapyIndicatorsViewProps {
   currentCase: MusicotherapyCase;
-  sessions?: MusicTherapySession[];
+  sessions: MusicTherapySession[];
   isDark?: boolean;
 }
 
 export const MusicTherapyIndicatorsView: React.FC<MusicTherapyIndicatorsViewProps> = ({
   currentCase,
-  sessions: propSessions,
+  sessions,
   isDark = true,
 }) => {
-  // Obter sessões reais vinculadas a este caso (das props ou do armazenamento)
-  const caseSessions = useMemo(() => {
-    let list: MusicTherapySession[] = [];
-    if (propSessions && Array.isArray(propSessions)) {
-      list = propSessions;
-    } else {
-      try {
-        const stored = localStorage.getItem("neuroconecta_musictherapy_sessions");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed)) list = parsed;
-        }
-      } catch {}
-    }
-
-    // Filtrar sessões pertencentes a este paciente
-    return list
-      .filter((s) => {
-        if (!s.patientName) return true;
-        const sName = s.patientName.toLowerCase().trim();
-        const cName = currentCase.patient_name.toLowerCase().trim();
-        return sName === cName || sName.includes(cName) || cName.includes(sName);
-      })
-      .sort((a, b) => a.sessionNumber - b.sessionNumber);
-  }, [propSessions, currentCase.patient_name]);
+  const caseSessions = useMemo(
+    () => sessions.filter(isSigned).sort((a, b) => a.date.localeCompare(b.date) || a.sessionNumber - b.sessionNumber),
+    [sessions]
+  );
 
   const sessionCount = caseSessions.length;
 
@@ -85,11 +65,11 @@ export const MusicTherapyIndicatorsView: React.FC<MusicTherapyIndicatorsViewProp
 
     // Gerar série temporal com respostas reais
     const timelineData = caseSessions.map((s, idx) => {
-      const eng = s.observedResponses?.engajamento?.score || 3;
-      const tol = s.observedResponses?.tolerancia_sensorial?.score || 3;
-      const inter = s.observedResponses?.interacao?.score || 3;
-      const com = s.observedResponses?.comunicacao?.score || 3;
-      const aut = s.observedResponses?.autorregulacao?.score || 3;
+      const eng = s.observedResponses.engajamento.score;
+      const tol = s.observedResponses.tolerancia_sensorial.score;
+      const inter = s.observedResponses.interacao.score;
+      const com = s.observedResponses.comunicacao.score;
+      const aut = s.observedResponses.autorregulacao.score;
       const media = Number(((eng + tol + inter + com + aut) / 5).toFixed(1));
 
       let dataLabel = `Sessão ${s.sessionNumber || idx + 1}`;
@@ -259,7 +239,7 @@ export const MusicTherapyIndicatorsView: React.FC<MusicTherapyIndicatorsViewProp
           <div className="w-12 h-12 rounded-2xl bg-teal-950 border border-teal-800 text-teal-400 mx-auto flex items-center justify-center">
             <Activity className="w-6 h-6" />
           </div>
-          <h4 className="text-sm font-bold text-slate-200">Nenhuma sessão registrada para este caso clínico</h4>
+          <h4 className="text-sm font-bold text-slate-200">Nenhuma sessão assinada neste caso</h4>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
             Os gráficos de curva temporal e radar multidimensional são calculados a partir dos registros estruturados de sessão.
           </p>

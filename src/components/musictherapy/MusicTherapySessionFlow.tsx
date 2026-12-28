@@ -12,8 +12,7 @@ import {
   MUSIC_THERAPY_GOAL_DEFINITIONS, 
   MUSIC_THERAPY_INTERVENTIONS, 
   MUSIC_THERAPY_RESPONSE_DOMAINS,
-  createBlankSession,
-  generateAuditHash
+  createBlankSession
 } from "../../data/musicTherapyData";
 import { SessionToolsBar } from "./SessionToolsBar";
 import { 
@@ -39,29 +38,37 @@ import {
   ChevronRight,
   Info
 } from "lucide-react";
-import { auditService } from "../../services/auditService";
+import type { MusicotherapyCase } from "../../types/musicotherapy";
+import { notifyNotSaved } from "../../utils/saveNotice";
 
 interface MusicTherapySessionFlowProps {
-  currentSessionNumber: number;
-  defaultPatientName?: string;
-  onSaveSession: (session: MusicTherapySession) => void;
+  currentCase: MusicotherapyCase;
+  /** Rascunho a continuar; sem ele, começa uma sessão em branco. */
+  draft?: MusicTherapySession;
+  nextSessionNumber: number;
+  /** Lança erro se o banco não confirmar; o formulário continua aberto. */
+  onSaveSession: (session: MusicTherapySession, sign: boolean) => Promise<void>;
   onCancel?: () => void;
   isDark?: boolean;
 }
 
 export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = ({
-  currentSessionNumber,
-  defaultPatientName = "Paciente em Acompanhamento",
+  currentCase,
+  draft,
+  nextSessionNumber,
   onSaveSession,
   onCancel,
   isDark = true,
 }) => {
-  const [session, setSession] = useState<MusicTherapySession>(() => 
-    createBlankSession(currentSessionNumber, defaultPatientName)
+  const [session, setSession] = useState<MusicTherapySession>(() =>
+    draft ?? createBlankSession(nextSessionNumber, currentCase.patient_name, {
+      name: currentCase.professional_name,
+      register: currentCase.professional_register,
+    })
   );
 
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Helper icons for interventions
   const interventionIcons: Record<MusicTherapyInterventionKey, React.ElementType> = {
@@ -87,7 +94,6 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
           }
         }
       };
-      updated.audit.auditHash = generateAuditHash(updated);
       return updated;
     });
   };
@@ -119,7 +125,6 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
           }
         }
       };
-      updated.audit.auditHash = generateAuditHash(updated);
       return updated;
     });
   };
@@ -178,7 +183,6 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
           }
         }
       };
-      updated.audit.auditHash = generateAuditHash(updated);
       return updated;
     });
   };
@@ -196,52 +200,34 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
     }));
   };
 
-  // Calculate session average observed score
-  const responseScores = (Object.values(session.observedResponses) as MusicTherapySessionResponse[]).map(r => r.score);
-  const averageScore = responseScores.length 
-    ? (responseScores.reduce((a, b) => a + b, 0) / responseScores.length).toFixed(1)
-    : "3.0";
+  // Média só dos domínios já pontuados
+  const scored = (Object.values(session.observedResponses) as MusicTherapySessionResponse[]).filter(r => r.score > 0);
+  const averageScore = scored.length ? (scored.reduce((a, r) => a + r.score, 0) / scored.length).toFixed(1) : "—";
 
-  // Handle finalize and save
-  const handleSave = async () => {
-    const finalSession: MusicTherapySession = {
-      ...session,
-      audit: {
-        ...session.audit,
-        createdAt: new Date().toISOString(),
-        auditHash: generateAuditHash(session),
-        verifiedAuditable: true,
-      }
-    };
+  /** O que falta para assinar. Rascunho pode ficar incompleto. */
+  const missing = [
+    !session.date && "a data",
+    !session.therapistName.trim() && "o profissional responsável",
+    scored.length < MUSIC_THERAPY_RESPONSE_DOMAINS.length && "a nota dos 6 domínios (etapa 3)",
+    !session.evolutionSummary.trim() && "a síntese de evolução",
+  ].filter(Boolean) as string[];
 
-    // Log to system audit trail
+  const handleSave = async (sign: boolean) => {
+    if (sign && !confirm("Depois de assinada, a sessão não pode ser alterada nem apagada; correções entram como adendo. Assinar agora?")) return;
+    setSaving(true);
     try {
-      await auditService.log({
-        action: "RECORD_CREATED",
-        entityType: "musicotherapy_session",
-        entityId: finalSession.id,
-        afterData: {
-          sessionNumber: finalSession.sessionNumber,
-          patientName: finalSession.patientName,
-          date: finalSession.date,
-          averageScore,
-          auditHash: finalSession.audit.auditHash
-        },
-        source: "MusicTherapySessionFlow"
-      });
+      await onSaveSession(session, sign);
     } catch (e) {
-      console.warn("Auditoria MT:", e);
+      notifyNotSaved("Sessão de musicoterapia", `${e instanceof Error ? e.message : ""} O que você escreveu continua na tela.`.trim());
+      setSaving(false);
     }
-
-    onSaveSession(finalSession);
-    setSaveSuccess(true);
   };
 
   const steps = [
     { num: 1, label: "1. Objetivos Terapêuticos", desc: "Comunicação, Interação, Sensorial..." },
     { num: 2, label: "2. Intervenção Musical", desc: "Canto, Ritmo, Instrumentos, Improvisação..." },
     { num: 3, label: "3. Resposta Observada", desc: "Escala clínica de 1 a 5 por domínio" },
-    { num: 4, label: "4. Evolução & Auditoria", desc: "Parecer, Alinhamento PEI e Hash Seguro" },
+    { num: 4, label: "4. Evolução & Assinatura", desc: "Parecer, Alinhamento PEI e Assinatura" },
   ];
 
   return (
@@ -259,7 +245,7 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-teal-500">Prontuário Clínico de Musicoterapia</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">
-                  Auditável
+                  {draft ? "Rascunho" : "Nova sessão"}
                 </span>
               </div>
               <h2 className="text-xl font-black">Registro de Sessão Estruturada</h2>
@@ -270,12 +256,7 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <div className={`p-2 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
               <label className="text-[10px] text-slate-400 block font-semibold">Paciente</label>
-              <input
-                type="text"
-                value={session.patientName}
-                onChange={(e) => setSession({ ...session, patientName: e.target.value })}
-                className="w-full bg-transparent font-bold focus:outline-none truncate"
-              />
+              <span className="block font-bold truncate">{session.patientName}</span>
             </div>
             <div className={`p-2 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
               <label className="text-[10px] text-slate-400 block font-semibold">Data da Sessão</label>
@@ -311,6 +292,7 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
                 <option value="escola_aee" className="bg-slate-900 text-white">Escola (AEE)</option>
                 <option value="caps" className="bg-slate-900 text-white">CAPS / Saúde</option>
                 <option value="domicilio" className="bg-slate-900 text-white">Domicílio</option>
+                <option value="hospital" className="bg-slate-900 text-white">Hospital</option>
                 <option value="neuroconecta_sala" className="bg-slate-900 text-white">Sala NeuroConecta</option>
               </select>
             </div>
@@ -656,7 +638,7 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {MUSIC_THERAPY_RESPONSE_DOMAINS.map((domain) => {
               const resp = session.observedResponses[domain.key];
-              const score = resp?.score || 3;
+              const score = resp?.score ?? 0;
 
               return (
                 <div
@@ -671,7 +653,7 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
                       <p className="text-[11px] text-slate-400">{domain.description}</p>
                     </div>
                     <div className="text-right">
-                      <span className="text-lg font-black text-teal-300">{score}</span>
+                      <span className="text-lg font-black text-teal-300">{score || "—"}</span>
                       <span className="text-xs text-slate-500"> / 5</span>
                     </div>
                   </div>
@@ -705,7 +687,7 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
                   <div className={`p-2.5 rounded-2xl text-[11px] leading-relaxed border ${
                     isDark ? "bg-slate-950/80 border-slate-800 text-teal-300/90" : "bg-teal-50/70 border-teal-200 text-teal-900"
                   }`}>
-                    {domain.descriptors[score]}
+                    {domain.descriptors[score] || "Escolha uma nota de 1 a 5."}
                   </div>
 
                   {/* Domain Notes */}
@@ -733,13 +715,10 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-lg font-black flex items-center gap-2">
-                <span>Evolução Clínica & Histórico Auditável</span>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-teal-500/20 text-teal-400 font-bold border border-teal-500/30">
-                  Idempotente & Rastreável
-                </span>
+                <span>Evolução Clínica & Assinatura</span>
               </h3>
               <p className="text-xs text-slate-400">
-                Gere a síntese clínica estruturada, recomendações para o PEI/PTS e registre o hash de integridade.
+                Escreva a síntese clínica e as recomendações para o PEI/PTS. Salve como rascunho ou assine.
               </p>
             </div>
             <button
@@ -828,19 +807,13 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
             <div className={`p-4 rounded-2xl border space-y-3 ${
               isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"
             }`}>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-teal-400" />
-                  <div>
-                    <span className="font-bold text-slate-200">Trilha de Auditoria Clínica Ativa</span>
-                    <p className="text-[10px] text-slate-400">Garante idoneidade, não-repúdio e rastreabilidade temporal</p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 block">Hash Criptográfico de Auditoria</span>
-                  <span className="font-mono text-xs font-bold text-teal-300 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
-                    {session.audit.auditHash || generateAuditHash(session)}
-                  </span>
+              <div className="flex items-center gap-2 text-xs">
+                <ShieldCheck className="w-5 h-5 text-teal-400" />
+                <div>
+                  <span className="font-bold text-slate-200">Assinatura do registro</span>
+                  <p className="text-[10px] text-slate-400">
+                    A data e a conta de quem assina são gravadas pelo servidor. Não é assinatura digital ICP-Brasil.
+                  </p>
                 </div>
               </div>
 
@@ -876,6 +849,10 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
               </div>
             </div>
 
+            {missing.length > 0 && (
+              <p className="text-xs text-amber-400">Para assinar, falta: {missing.join("; ")}.</p>
+            )}
+
             {/* Save & Cancel Actions */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3">
               {onCancel && (
@@ -888,14 +865,24 @@ export const MusicTherapySessionFlow: React.FC<MusicTherapySessionFlowProps> = (
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleSave}
-                className="w-full sm:w-auto px-8 py-3.5 bg-gradient-to-r from-teal-600 via-emerald-600 to-cyan-600 hover:from-teal-500 hover:to-cyan-500 text-white font-black text-sm rounded-2xl shadow-xl shadow-teal-700/30 flex items-center justify-center gap-2.5 transition transform hover:-translate-y-0.5 active:translate-y-0 ml-auto"
-              >
-                <Save className="w-4 h-4" />
-                <span>Salvar Sessão no Histórico Longitudinal Auditável</span>
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto ml-auto">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleSave(false)}
+                  className="px-6 py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm rounded-2xl flex items-center justify-center gap-2 transition disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4" /> {saving ? "Salvando..." : "Salvar rascunho"}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || missing.length > 0}
+                  onClick={() => handleSave(true)}
+                  className="px-6 py-3 bg-teal-600 hover:bg-teal-500 text-white font-black text-sm rounded-2xl shadow-md flex items-center justify-center gap-2 transition disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-4 h-4" /> Assinar sessão
+                </button>
+              </div>
             </div>
           </div>
         </div>

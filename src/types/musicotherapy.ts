@@ -2,6 +2,8 @@
 // NEUROCONECTA — NC-MT1: TIPOS DO MÓDULO CLÍNICO DE MUSICOTERAPIA
 // ====================================================================
 
+import type { MusicTherapySession, MusicTherapySessionIntervention } from "../types";
+
 export type CaseStatus = "active" | "paused" | "completed" | "archived";
 
 export interface MusicotherapyCase {
@@ -118,7 +120,7 @@ export interface AttentionEngagementDomain {
 
 export interface RegulationDomain {
   self_regulation: string;
-  arousal_level: "hipoativado" | "regulado" | "hiperativado" | "variavel";
+  arousal_level: "" | "hipoativado" | "regulado" | "hiperativado" | "variavel";
   transitions_tolerance: string;
   discomfort_signals: string;
   calming_resources: string;
@@ -219,7 +221,7 @@ export interface MusicotherapyPlan {
   id: string;
   case_id: string;
   patient_id: string;
-  assessment_id: string;
+  assessment_id?: string;
   professional_id: string;
   start_date: string;
   review_date: string;
@@ -232,14 +234,6 @@ export interface MusicotherapyPlan {
   version: number;
   created_at: string;
   updated_at: string;
-}
-
-export interface AppliedIntervention {
-  key: string;
-  label: string;
-  applied: boolean;
-  details: string;
-  instruments: string[];
 }
 
 export interface ClinicalSessionRecord {
@@ -256,13 +250,14 @@ export interface ClinicalSessionRecord {
   time?: string;
   duration_minutes: number;
   modality: "individual" | "grupo" | "familiar";
-  location: "consultorio" | "escola_aee" | "caps" | "domicilio" | "hospital" | "outro";
+  location: MusicTherapySession["contextSetting"];
   participants: string;
   status: "draft" | "signed" | "corrected_by_addendum" | "cancelled";
   attendance_status: "realizada" | "falta" | "falta_justificada" | "cancelada" | "remarcada";
   
   selected_goal_ids: string[];
-  interventions: AppliedIntervention[];
+  interventions: MusicTherapySessionIntervention[];
+  form_data: Pick<MusicTherapySession, "goals" | "observedResponses" | "therapistRole" | "interdisciplinaryAlignment">;
 
   objective_observation: string; // Fato Observado
   clinical_interpretation: string; // Interpretação Clínica

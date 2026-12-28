@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { 
   ClipboardCheck, 
   FileText, 
@@ -18,6 +18,10 @@ import {
   CheckSquare,
   Lock
 } from "lucide-react";
+<<<<<<< Updated upstream
+=======
+import { notifyNotSaved } from "../../utils/saveNotice";
+>>>>>>> Stashed changes
 import { 
   MusicotherapyCase, 
   MusicotherapyAssessment,
@@ -31,8 +35,160 @@ import {
   EmotionalAspectsDomain,
   ContextDomain
 } from "../../types/musicotherapy";
-import { musicotherapyService, ScopedDraftManager } from "../../services/musicotherapyService";
-import { auditService } from "../../services/auditService";
+import { musicotherapyService } from "../../services/musicotherapyService";
+import { useClinicalData } from "../../hooks/useClinicalData";
+import { localDate } from "../../data/musicTherapyData";
+import { ClinicalLoadGate } from "./ClinicalLoadGate";
+
+/** Exemplos mostrados como dica nos campos vazios. Nunca são gravados. */
+const EXAMPLE = {
+  musical_profile: {
+    preferences: "Responde prontamente a melodias com padrão modal suave e sons de teclado/xilofone.",
+    significant_repertoire: "Cantigas tradicionais em andamento lento (moderato/adagio).",
+    genres: "Música instrumental acústica, cantigas folclóricas.",
+    spontaneous_interest: "Alta atração por instrumentos percussivos afinados (metalofone, sino de mão).",
+    singing_vocalizations: "Vocaliza em entonação afinada ao final das frases melódicas conhecidas.",
+    known_instruments: "Metalofone, pandeiro de mão sem platinelas estrepitosas, teclado sintetizador suave.",
+    musical_experiences: "Contato musical prévio através do ambiente familiar e vídeos sonoros.",
+    high_engagement_activities: "Canções com pausas rítmicas antecipadas (espera estruturada).",
+  },
+  sensory_response: {
+    auditory_sensitivity: "Sensibilidade a sons agudos súbitos ou platinelas metálicas estridentes.",
+    tolerated_intensity: "Faixa de 45 a 60 dB com boa aceitação.",
+    avoided_sounds: "Sons percussivos estridentes de alta intensidade acústica sem aviso prévio.",
+    timbre_preferences: "Timbres aveludados, amadeirados (marimba) e ressonância contínua.",
+    rhythm_perception: "Discriminação precisa de andamento (responde ao acelerando e desacelerando).",
+    volume_tolerance: "Boa tolerância a volume moderado com previsibilidade de início e fim.",
+    predictability_need: "Alta necessidade de rituais sonoros de abertura e encerramento claros.",
+    overload_signs: "Cobrir os ouvidos, afastar o corpo do instrumento ou vocalização de queixa.",
+    necessary_accommodations: "Controle prévio do ambiente acústico da sala, fones de atenuação acessíveis se necessário.",
+  },
+  communication: {
+    verbal: "Palavras isoladas e frases curtas ancoradas pela letra da canção.",
+    non_verbal: "Contato visual sustentado durante momentos de dueto ou troca de baquetas.",
+    gestural: "Aponta para o instrumento desejado e estende a mão para solicitar a vez.",
+    vocalization: "Vocalizações afinadas acompanhando o contorno melódico.",
+    alternative_communication: "Utiliza prancha de comunicação alternativa de instrumentos quando disponível.",
+    spontaneous_initiative: "Inicia batidas rítmicas para chamar a atenção da musicoterapeuta.",
+    musical_responsiveness_to_other: "Adapta o ritmo das batidas quando a terapeuta entra em compasso conjunto.",
+  },
+  social_interaction: {
+    joint_attention: "Atenção compartilhada sustentada por até 3 a 4 minutos em atividade com tambor oceânico.",
+    turn_taking: "Respeita turnos musicais alternados (eu toco / você toca) com suporte verbal breve.",
+    imitation: "Imita padrões rítmicos binários simples (ta-ta, ta-ta).",
+    interactional_initiative: "Oferece instrumento para a terapeuta tocar junto.",
+    shared_activity: "Engajamento colaborativo em jogos de improvisação musical dirigida.",
+    response_to_peer_therapist: "Sorri e estabelece sintonia interacional quando o andamento entra em sincronia.",
+  },
+  attention_engagement: {
+    task_persistence: "Permanece engajado em torno de 12 a 15 minutos em atividades musicais interativas.",
+    focus_quality: "Foco profundo em instrumentos melódicos com resposta sonora imediata.",
+    sustained_interest: "Interesse mantido quando há variação dinâmica controlada (piano/forte).",
+    activity_maintenance: "Requer mediação verbal suave em momentos de transição de instrumento.",
+    mediation_need: "Mediação relacional leve, sem necessidade de contenção física.",
+  },
+  regulation: {
+    self_regulation: "Utiliza a audição atenta de cordas ou sons graves para desaceleração motora.",
+    arousal_level: "regulado",
+    transitions_tolerance: "Boa tolerância quando avisado musicalmente com canção de transição.",
+    discomfort_signals: "Aumento de movimentação corporal e busca pelo chão se sobrecarregado.",
+    calming_resources: "Vibração ressonante de sino tibetano ou ruído marrom em intensidade confortável.",
+  },
+  motor_aspects: {
+    motor_coordination: "Pega palmar bem desenvolvida; iniciando refinamento da pinça para baquetas finas.",
+    motor_planning_praxis: "Planejamento motor adequado para tocar teclas sucessivas em sequência tonal.",
+    rhythmic_synchronization: "Sincronização rítmica em andamento lento com apoio visual e auditivo.",
+    instrumental_functional_use: "Uso funcional correto de baquetas, tambores e triângulo.",
+    body_movement: "Balanço corporal rítmico espontâneo e expressivo durante a canção.",
+  },
+  emotional_aspects: {
+    emotional_expression: "Expressão clara de alegria e entusiasmo através do riso e olhos brilhantes.",
+    affective_response: "Responde com afeto positivo a elogios cantados no final da execução.",
+    observable_pleasure_displeasure: "Demonstra prazer explícito ao tocar instrumentos afinados.",
+    security_confidence: "Demonstra segurança progressiva no ambiente terapêutico ao longo do encontro.",
+  },
+  context: {
+    patient_goals: "Explorar sons preferidos e escolher suas próprias canções.",
+    family_goals: "Ampliar a regulação emocional e a tolerância a ruídos no ambiente escolar.",
+    multidisciplinary_team_notes: "Alinhado com a fonoaudiologia para estimular intenção comunicativa expressiva.",
+    accessibility_environmental: "Sala com iluminação indireta dimerizável e isolamento acústico adequado.",
+  },
+};
+
+/** Avaliação em branco: só entra no prontuário o que o profissional escrever. */
+const BLANK = {
+  musical_profile: {
+    preferences: "",
+    significant_repertoire: "",
+    genres: "",
+    spontaneous_interest: "",
+    singing_vocalizations: "",
+    known_instruments: "",
+    musical_experiences: "",
+    high_engagement_activities: "",
+  } as MusicalProfileDomain,
+  sensory_response: {
+    auditory_sensitivity: "",
+    tolerated_intensity: "",
+    avoided_sounds: "",
+    timbre_preferences: "",
+    rhythm_perception: "",
+    volume_tolerance: "",
+    predictability_need: "",
+    overload_signs: "",
+    necessary_accommodations: "",
+  } as SensoryResponseDomain,
+  communication: {
+    verbal: "",
+    non_verbal: "",
+    gestural: "",
+    vocalization: "",
+    alternative_communication: "",
+    spontaneous_initiative: "",
+    musical_responsiveness_to_other: "",
+  } as CommunicationDomain,
+  social_interaction: {
+    joint_attention: "",
+    turn_taking: "",
+    imitation: "",
+    interactional_initiative: "",
+    shared_activity: "",
+    response_to_peer_therapist: "",
+  } as SocialInteractionDomain,
+  attention_engagement: {
+    task_persistence: "",
+    focus_quality: "",
+    sustained_interest: "",
+    activity_maintenance: "",
+    mediation_need: "",
+  } as AttentionEngagementDomain,
+  regulation: {
+    self_regulation: "",
+    arousal_level: "",
+    transitions_tolerance: "",
+    discomfort_signals: "",
+    calming_resources: "",
+  } as RegulationDomain,
+  motor_aspects: {
+    motor_coordination: "",
+    motor_planning_praxis: "",
+    rhythmic_synchronization: "",
+    instrumental_functional_use: "",
+    body_movement: "",
+  } as MotorAspectsDomain,
+  emotional_aspects: {
+    emotional_expression: "",
+    affective_response: "",
+    observable_pleasure_displeasure: "",
+    security_confidence: "",
+  } as EmotionalAspectsDomain,
+  context: {
+    patient_goals: "",
+    family_goals: "",
+    multidisciplinary_team_notes: "",
+    accessibility_environmental: "",
+  } as ContextDomain,
+};
 
 interface MusicTherapyAssessmentFormProps {
   currentCase: MusicotherapyCase;
@@ -44,173 +200,51 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
   currentCase,
   isDark = true,
 }) => {
-  const [assessments, setAssessments] = useState<MusicotherapyAssessment[]>([]);
+  const { data: assessments, setData: setAssessments, state, reload } = useClinicalData<MusicotherapyAssessment[]>(
+    currentCase.id,
+    () => musicotherapyService.getAssessments(currentCase.id),
+    []
+  );
+  const [saving, setSaving] = useState(false);
   const [selectedAssessment, setSelectedAssessment] = useState<MusicotherapyAssessment | null>(null);
   const [activeTab, setActiveTab] = useState<"editar" | "historico" | "comparativo">("editar");
-  const [isNewMode, setIsNewMode] = useState(false);
+  const [isNewMode, setIsNewMode] = useState(true);
   const [assessmentType, setAssessmentType] = useState<"initial" | "reassessment">("initial");
 
   // Form Fields - 8 Domains
-  const [musicalProfile, setMusicalProfile] = useState<MusicalProfileDomain>({
-    preferences: "Responde prontamente a melodias com padrão modal suave e sons de teclado/xilofone.",
-    significant_repertoire: "Cantigas tradicionais em andamento lento (moderato/adagio).",
-    genres: "Música instrumental acústica, cantigas folclóricas.",
-    spontaneous_interest: "Alta atração por instrumentos percussivos afinados (metalofone, sino de mão).",
-    singing_vocalizations: "Vocaliza em entonação afinada ao final das frases melódicas conhecidas.",
-    known_instruments: "Metalofone, pandeiro de mão sem platinelas estrepitosas, teclado sintetizador suave.",
-    musical_experiences: "Contato musical prévio através do ambiente familiar e vídeos sonoros.",
-    high_engagement_activities: "Canções com pausas rítmicas antecipadas (espera estruturada).",
-  });
+  const [musicalProfile, setMusicalProfile] = useState<MusicalProfileDomain>(BLANK.musical_profile);
 
-  const [sensoryResponse, setSensoryResponse] = useState<SensoryResponseDomain>({
-    auditory_sensitivity: "Sensibilidade a sons agudos súbitos ou platinelas metálicas estridentes.",
-    tolerated_intensity: "Faixa de 45 a 60 dB com boa aceitação.",
-    avoided_sounds: "Sons percussivos estridentes de alta intensidade acústica sem aviso prévio.",
-    timbre_preferences: "Timbres aveludados, amadeirados (marimba) e ressonância contínua.",
-    rhythm_perception: "Discriminação precisa de andamento (responde ao acelerando e desacelerando).",
-    volume_tolerance: "Boa tolerância a volume moderado com previsibilidade de início e fim.",
-    predictability_need: "Alta necessidade de rituais sonoros de abertura e encerramento claros.",
-    overload_signs: "Cobrir os ouvidos, afastar o corpo do instrumento ou vocalização de queixa.",
-    necessary_accommodations: "Controle prévio do ambiente acústico da sala, fones de atenuação acessíveis se necessário.",
-  });
+  const [sensoryResponse, setSensoryResponse] = useState<SensoryResponseDomain>(BLANK.sensory_response);
 
-  const [communication, setCommunication] = useState<CommunicationDomain>({
-    verbal: "Palavras isoladas e frases curtas ancoradas pela letra da canção.",
-    non_verbal: "Contato visual sustentado durante momentos de dueto ou troca de baquetas.",
-    gestural: "Aponta para o instrumento desejado e estende a mão para solicitar a vez.",
-    vocalization: "Vocalizações afinadas acompanhando o contorno melódico.",
-    alternative_communication: "Utiliza prancha de comunicação alternativa de instrumentos quando disponível.",
-    spontaneous_initiative: "Inicia batidas rítmicas para chamar a atenção da musicoterapeuta.",
-    musical_responsiveness_to_other: "Adapta o ritmo das batidas quando a terapeuta entra em compasso conjunto.",
-  });
+  const [communication, setCommunication] = useState<CommunicationDomain>(BLANK.communication);
 
-  const [socialInteraction, setSocialInteraction] = useState<SocialInteractionDomain>({
-    joint_attention: "Atenção compartilhada sustentada por até 3 a 4 minutos em atividade com tambor oceânico.",
-    turn_taking: "Respeita turnos musicais alternados (eu toco / você toca) com suporte verbal breve.",
-    imitation: "Imita padrões rítmicos binários simples (ta-ta, ta-ta).",
-    interactional_initiative: "Oferece instrumento para a terapeuta tocar junto.",
-    shared_activity: "Engajamento colaborativo em jogos de improvisação musical dirigida.",
-    response_to_peer_therapist: "Sorri e estabelece sintonia interacional quando o andamento entra em sincronia.",
-  });
+  const [socialInteraction, setSocialInteraction] = useState<SocialInteractionDomain>(BLANK.social_interaction);
 
-  const [attentionEngagement, setAttentionEngagement] = useState<AttentionEngagementDomain>({
-    task_persistence: "Permanece engajado em torno de 12 a 15 minutos em atividades musicais interativas.",
-    focus_quality: "Foco profundo em instrumentos melódicos com resposta sonora imediata.",
-    sustained_interest: "Interesse mantido quando há variação dinâmica controlada (piano/forte).",
-    activity_maintenance: "Requer mediação verbal suave em momentos de transição de instrumento.",
-    mediation_need: "Mediação relacional leve, sem necessidade de contenção física.",
-  });
+  const [attentionEngagement, setAttentionEngagement] = useState<AttentionEngagementDomain>(BLANK.attention_engagement);
 
-  const [regulation, setRegulation] = useState<RegulationDomain>({
-    self_regulation: "Utiliza a audição atenta de cordas ou sons graves para desaceleração motora.",
-    arousal_level: "regulado",
-    transitions_tolerance: "Boa tolerância quando avisado musicalmente com canção de transição.",
-    discomfort_signals: "Aumento de movimentação corporal e busca pelo chão se sobrecarregado.",
-    calming_resources: "Vibração ressonante de sino tibetano ou ruído marrom em intensidade confortável.",
-  });
+  const [regulation, setRegulation] = useState<RegulationDomain>(BLANK.regulation);
 
-  const [motorAspects, setMotorAspects] = useState<MotorAspectsDomain>({
-    motor_coordination: "Pega palmar bem desenvolvida; iniciando refinamento da pinça para baquetas finas.",
-    motor_planning_praxis: "Planejamento motor adequado para tocar teclas sucessivas em sequência tonal.",
-    rhythmic_synchronization: "Sincronização rítmica em andamento lento com apoio visual e auditivo.",
-    instrumental_functional_use: "Uso funcional correto de baquetas, tambores e triângulo.",
-    body_movement: "Balanço corporal rítmico espontâneo e expressivo durante a canção.",
-  });
+  const [motorAspects, setMotorAspects] = useState<MotorAspectsDomain>(BLANK.motor_aspects);
 
-  const [emotionalAspects, setEmotionalAspects] = useState<EmotionalAspectsDomain>({
-    emotional_expression: "Expressão clara de alegria e entusiasmo através do riso e olhos brilhantes.",
-    affective_response: "Responde com afeto positivo a elogios cantados no final da execução.",
-    observable_pleasure_displeasure: "Demonstra prazer explícito ao tocar instrumentos afinados.",
-    security_confidence: "Demonstra segurança progressiva no ambiente terapêutico ao longo do encontro.",
-  });
+  const [emotionalAspects, setEmotionalAspects] = useState<EmotionalAspectsDomain>(BLANK.emotional_aspects);
 
-  const [context, setContext] = useState<ContextDomain>({
-    patient_goals: "Explorar sons preferidos e escolher suas próprias canções.",
-    family_goals: "Ampliar a regulação emocional e a tolerância a ruídos no ambiente escolar.",
-    multidisciplinary_team_notes: "Alinhado com a fonoaudiologia para estimular intenção comunicativa expressiva.",
-    accessibility_environmental: "Sala com iluminação indireta dimerizável e isolamento acústico adequado.",
-  });
+  const [context, setContext] = useState<ContextDomain>(BLANK.context);
 
   // Campos Mandatórios de Separação Epistemológica:
-  const [objectiveObservations, setObjectiveObservations] = useState(
-    "Paciente permaneceu sentado por 14 minutos tocando o metalofone alternadamente com a musicoterapeuta. Executou 6 turnos espontâneos de imitação rítmica no tambor. Não apresentou sinais de fuga ou hiper-reatividade durante a sessão."
-  );
-  const [clinicalInterpretation, setClinicalInterpretation] = useState(
-    "Observa-se consolidação da atenção compartilhada no contexto sonoro, com evidente recurso expressivo mediado pela música. O paciente utiliza a estrutura rítmica previsível como esteio de autorregulação e segurança interacional."
-  );
+  const [objectiveObservations, setObjectiveObservations] = useState("");
+  const [clinicalInterpretation, setClinicalInterpretation] = useState("");
 
+  const newId = useRef(crypto.randomUUID());
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  // Ao abrir, mostra a avaliação mais recente; sem nenhuma, começa uma inicial em branco.
   useEffect(() => {
-    loadAssessments();
-  }, [currentCase.id]);
-
-  const loadAssessments = async () => {
-    const storageKey = `neuroconecta_mt_assessments_${currentCase.id}`;
-    let loaded: MusicotherapyAssessment[] = [];
-
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          loaded = parsed;
-        }
-      }
-    } catch {}
-
-    try {
-      const remote = await musicotherapyService.getAssessments(currentCase.id);
-      if (remote && remote.length > 0) {
-        loaded = remote;
-      }
-    } catch {}
-
-    if (loaded.length > 0) {
-      setAssessments(loaded);
-      setSelectedAssessment(loaded[0]);
-      fillFormWithAssessment(loaded[0]);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(loaded));
-      } catch {}
-      return;
-    }
-
-    // Inicializa estrutura padrão para o caso atual se nada existir
-    const defaultAssessment: MusicotherapyAssessment = {
-      id: `eval-${currentCase.id}-01`,
-      case_id: currentCase.id,
-      patient_id: currentCase.patient_id,
-      patient_name: currentCase.patient_name,
-      professional_id: currentCase.professional_id,
-      professional_name: currentCase.professional_name,
-      professional_register: currentCase.professional_register,
-      assessment_type: "initial",
-      date: currentCase.start_date || new Date().toISOString().split("T")[0],
-      status: "signed",
-      version: 1,
-      musical_profile: musicalProfile,
-      sensory_response: sensoryResponse,
-      communication: communication,
-      social_interaction: socialInteraction,
-      attention_engagement: attentionEngagement,
-      regulation: regulation,
-      motor_aspects: motorAspects,
-      emotional_aspects: emotionalAspects,
-      context: context,
-      objective_observations: objectiveObservations,
-      clinical_interpretation: clinicalInterpretation,
-      signed_at: new Date().toISOString(),
-      signed_by: currentCase.professional_name,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    setAssessments([defaultAssessment]);
-    setSelectedAssessment(defaultAssessment);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify([defaultAssessment]));
-    } catch {}
-  };
+    if (state !== "ready" || assessments.length === 0) return;
+    setSelectedAssessment(assessments[0]);
+    fillFormWithAssessment(assessments[0]);
+    setIsNewMode(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
 
   const fillFormWithAssessment = (ass: MusicotherapyAssessment) => {
     setMusicalProfile(ass.musical_profile);
@@ -242,60 +276,59 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
       return;
     }
 
-    const now = new Date().toISOString();
-    const assId = isNewMode || !selectedAssessment ? `eval-${Date.now().toString(36)}` : selectedAssessment.id;
+    if (signNow && !confirm("Depois de assinada, a avaliação não pode ser alterada. Assinar agora?")) return;
 
-    const payload: MusicotherapyAssessment = {
-      id: assId,
-      case_id: currentCase.id,
-      patient_id: currentCase.patient_id,
-      patient_name: currentCase.patient_name,
-      professional_id: currentCase.professional_id,
-      professional_name: currentCase.professional_name,
-      professional_register: currentCase.professional_register,
-      assessment_type: assessmentType,
-      date: now.split("T")[0],
-      status: signNow ? "signed" : "draft",
-      version: (selectedAssessment?.version || 1) + 1,
-      musical_profile: musicalProfile,
-      sensory_response: sensoryResponse,
-      communication: communication,
-      social_interaction: socialInteraction,
-      attention_engagement: attentionEngagement,
-      regulation: regulation,
-      motor_aspects: motorAspects,
-      emotional_aspects: emotionalAspects,
-      context: context,
-      objective_observations: objectiveObservations,
-      clinical_interpretation: clinicalInterpretation,
-      signed_at: signNow ? now : undefined,
-      signed_by: signNow ? currentCase.professional_name : undefined,
-      created_at: selectedAssessment?.created_at || now,
-      updated_at: now,
-    };
-
+    const editing = isNewMode ? null : selectedAssessment;
+    setSaving(true);
     try {
+<<<<<<< Updated upstream
       await musicotherapyService.saveAssessment(payload);
     } catch {
       // Salva localmente se offline
+=======
+      const saved = await musicotherapyService.saveAssessment({
+        id: editing?.id ?? newId.current,
+        case_id: currentCase.id,
+        patient_id: currentCase.patient_id,
+        patient_name: currentCase.patient_name,
+        professional_id: currentCase.professional_id,
+        professional_name: currentCase.professional_name,
+        professional_register: currentCase.professional_register,
+        assessment_type: assessmentType,
+        date: editing?.date ?? localDate(),
+        status: signNow ? "signed" : "draft",
+        version: editing?.version ?? 0,
+        previous_assessment_id: editing ? editing.previous_assessment_id : assessments[0]?.id,
+        musical_profile: musicalProfile,
+        sensory_response: sensoryResponse,
+        communication,
+        social_interaction: socialInteraction,
+        attention_engagement: attentionEngagement,
+        regulation,
+        motor_aspects: motorAspects,
+        emotional_aspects: emotionalAspects,
+        context,
+        objective_observations: objectiveObservations,
+        clinical_interpretation: clinicalInterpretation,
+      });
+      setAssessments((prev) => [saved, ...prev.filter((a) => a.id !== saved.id)]);
+      setSelectedAssessment(saved);
+      setIsNewMode(false);
+      newId.current = crypto.randomUUID();
+      setFeedback(signNow ? "Avaliação assinada e gravada no banco." : "Rascunho gravado no banco.");
+      setTimeout(() => setFeedback(null), 3500);
+    } catch (e) {
+      notifyNotSaved("Avaliação de musicoterapia", `${e instanceof Error ? e.message : ""} O que você escreveu continua na tela.`.trim());
+    } finally {
+      setSaving(false);
+>>>>>>> Stashed changes
     }
-
-    const nextList = [payload, ...assessments.filter((a) => a.id !== payload.id)];
-    setAssessments(nextList);
-    setSelectedAssessment(payload);
-    setIsNewMode(false);
-
-    try {
-      localStorage.setItem(`neuroconecta_mt_assessments_${currentCase.id}`, JSON.stringify(nextList));
-    } catch {}
-
-    setFeedback(signNow ? "Avaliação finalizada e assinada eletronicamente." : "Rascunho de avaliação salvo.");
-    setTimeout(() => setFeedback(null), 3500);
   };
 
   const isLocked = selectedAssessment?.status === "signed" && !isNewMode;
 
   return (
+    <ClinicalLoadGate state={state} onRetry={reload}>
     <div className="space-y-6">
       {/* Header & Sub-Navigation */}
       <div className={`p-5 rounded-2xl border shadow-sm ${
@@ -323,14 +356,15 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
             <p className="text-xs text-slate-400">
               Pessoa Acompanhada: <strong className="text-slate-200">{currentCase.patient_name}</strong> • 
               Data: {selectedAssessment?.date || "Hoje"} • 
-              Responsável: {currentCase.professional_name} ({currentCase.professional_register || "CBO 2263-05"})
+              Responsável: {currentCase.professional_name}{currentCase.professional_register ? ` (${currentCase.professional_register})` : ""}
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
             <button
+              disabled={assessments.length === 0}
               onClick={() => handleStartNewAssessment("reassessment")}
-              className="px-3 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition"
+              className="px-3 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-sm transition disabled:opacity-50"
             >
               <Sparkles className="w-4 h-4" /> Nova Reavaliação
             </button>
@@ -403,7 +437,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                 </div>
                 <div className="text-right">
                   <span className="text-xs font-bold text-emerald-400 flex items-center gap-1 justify-end">
-                    <ShieldCheck className="w-3.5 h-3.5" /> Assinado
+                    <ShieldCheck className="w-3.5 h-3.5" /> {ass.status === "signed" ? "Assinado" : "Rascunho"}
                   </span>
                   <span className="text-[11px] text-slate-500 block">por {ass.professional_name}</span>
                 </div>
@@ -429,6 +463,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={musicalProfile.preferences}
                     onChange={(e) => setMusicalProfile({ ...musicalProfile, preferences: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.musical_profile.preferences}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -439,6 +474,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={musicalProfile.known_instruments}
                     onChange={(e) => setMusicalProfile({ ...musicalProfile, known_instruments: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.musical_profile.known_instruments}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -449,6 +485,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={musicalProfile.significant_repertoire}
                     onChange={(e) => setMusicalProfile({ ...musicalProfile, significant_repertoire: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.musical_profile.significant_repertoire}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -468,6 +505,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={sensoryResponse.tolerated_intensity}
                     onChange={(e) => setSensoryResponse({ ...sensoryResponse, tolerated_intensity: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.sensory_response.tolerated_intensity}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -478,6 +516,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={sensoryResponse.avoided_sounds}
                     onChange={(e) => setSensoryResponse({ ...sensoryResponse, avoided_sounds: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.sensory_response.avoided_sounds}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -488,6 +527,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={sensoryResponse.necessary_accommodations}
                     onChange={(e) => setSensoryResponse({ ...sensoryResponse, necessary_accommodations: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.sensory_response.necessary_accommodations}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -507,6 +547,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={communication.verbal}
                     onChange={(e) => setCommunication({ ...communication, verbal: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.communication.verbal}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -517,6 +558,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={communication.non_verbal}
                     onChange={(e) => setCommunication({ ...communication, non_verbal: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.communication.non_verbal}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -527,6 +569,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={communication.spontaneous_initiative}
                     onChange={(e) => setCommunication({ ...communication, spontaneous_initiative: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.communication.spontaneous_initiative}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -546,6 +589,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={socialInteraction.joint_attention}
                     onChange={(e) => setSocialInteraction({ ...socialInteraction, joint_attention: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.social_interaction.joint_attention}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -556,6 +600,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={socialInteraction.turn_taking}
                     onChange={(e) => setSocialInteraction({ ...socialInteraction, turn_taking: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.social_interaction.turn_taking}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -566,6 +611,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={socialInteraction.imitation}
                     onChange={(e) => setSocialInteraction({ ...socialInteraction, imitation: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.social_interaction.imitation}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -586,6 +632,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     onChange={(e) => setRegulation({ ...regulation, arousal_level: e.target.value as any })}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   >
+                    <option value="">Não avaliado</option>
                     <option value="regulado">Regulado / Engajamento Ideal</option>
                     <option value="hiperativado">Hiperativado / Agitação Motora</option>
                     <option value="hipoativado">Hipoativado / Lentificação</option>
@@ -599,6 +646,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={regulation.calming_resources}
                     onChange={(e) => setRegulation({ ...regulation, calming_resources: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.regulation.calming_resources}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -618,6 +666,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={motorAspects.motor_coordination}
                     onChange={(e) => setMotorAspects({ ...motorAspects, motor_coordination: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.motor_aspects.motor_coordination}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -628,6 +677,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                     disabled={isLocked}
                     value={motorAspects.rhythmic_synchronization}
                     onChange={(e) => setMotorAspects({ ...motorAspects, rhythmic_synchronization: e.target.value })}
+                    placeholder={isLocked ? undefined : `Ex.: ${EXAMPLE.motor_aspects.rhythmic_synchronization}`}
                     className="w-full p-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 disabled:opacity-75"
                   />
                 </div>
@@ -692,6 +742,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => handleSaveAssessment(false)}
                   className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-xl flex items-center gap-1.5 transition"
                 >
@@ -699,6 +750,7 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
                 </button>
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => handleSaveAssessment(true)}
                   className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md transition"
                 >
@@ -710,5 +762,6 @@ export const MusicTherapyAssessmentForm: React.FC<MusicTherapyAssessmentFormProp
         </div>
       )}
     </div>
+    </ClinicalLoadGate>
   );
 };

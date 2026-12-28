@@ -386,7 +386,7 @@ export interface MusicTherapySessionIntervention {
 export interface MusicTherapySessionResponse {
   key: MusicTherapyResponseKey;
   label: string;
-  score: number; // 1 to 5
+  score: number; // 1 a 5; 0 = ainda não avaliado
   descriptor: string;
   notes?: string;
 }
@@ -413,19 +413,16 @@ export interface MusicTherapySession {
   // 3. Resposta Observada
   observedResponses: Record<MusicTherapyResponseKey, MusicTherapySessionResponse>;
   
-  // 4. Evolução Clínica & Auditoria Longitudinal
+  // 4. Evolução Clínica
   evolutionSummary: string;
   interdisciplinaryAlignment?: string; // Fonoaudiologia, T.O., Psicologia, PEI
   recommendationsForFamily?: string;
   sensoryAlerts?: string;
   
-  audit: {
-    createdAt: string;
-    createdBy: string;
-    auditHash: string;
-    verifiedAuditable: boolean;
-    source: string;
-    version: number;
-  };
+  status: "draft" | "signed" | "corrected_by_addendum" | "cancelled";
+  /** Data da assinatura, dada pelo servidor. */
+  signedAt?: string;
+  /** 0 enquanto não foi gravada. */
+  version: number;
 }
 

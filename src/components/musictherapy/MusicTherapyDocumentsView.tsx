@@ -13,6 +13,10 @@ import {
   Lock
 } from "lucide-react";
 import { MusicotherapyCase, MusicotherapyDocument } from "../../types/musicotherapy";
+import { DOCUMENT_TYPES, musicotherapyService } from "../../services/musicotherapyService";
+import { useClinicalData } from "../../hooks/useClinicalData";
+import { notifyNotSaved } from "../../utils/saveNotice";
+import { ClinicalLoadGate } from "./ClinicalLoadGate";
 
 interface MusicTherapyDocumentsViewProps {
   currentCase: MusicotherapyCase;
@@ -23,86 +27,71 @@ export const MusicTherapyDocumentsView: React.FC<MusicTherapyDocumentsViewProps>
   currentCase,
   isDark = true,
 }) => {
-  const [documents, setDocuments] = useState<MusicotherapyDocument[]>([
-    {
-      id: "doc-01",
-      case_id: currentCase.id,
-      patient_id: currentCase.patient_id,
-      title: "Encaminhamento Neuropediatria (Dr. Carlos Queiroz)",
-      category: "indicacao_prescricao",
-      file_name: "encaminhamento_neuropediatria_2026.pdf",
-      file_path: "/docs/encaminhamento_neuropediatria_2026.pdf",
-      file_size: 245000,
-      mime_type: "application/pdf",
-      is_private: true,
-      uploaded_by: currentCase.professional_name,
-      uploaded_at: "2026-02-10",
-      notes: "Indicação formal de musicoterapia com solicitação de 40 sessões anuais.",
-    },
-    {
-      id: "doc-02",
-      case_id: currentCase.id,
-      patient_id: currentCase.patient_id,
-      title: "Autorização de Convênio / Guia TISS",
-      category: "convenio_guia",
-      file_name: "guia_tiss_autorizada_mar2026.pdf",
-      file_path: "/docs/guia_tiss_autorizada_mar2026.pdf",
-      file_size: 180000,
-      mime_type: "application/pdf",
-      is_private: true,
-      uploaded_by: currentCase.professional_name,
-      uploaded_at: "2026-03-01",
-      notes: "Guia autorizada para o primeiro semestre com código de procedimento de Musicoterapia.",
-    },
-    {
-      id: "doc-03",
-      case_id: currentCase.id,
-      patient_id: currentCase.patient_id,
-      title: "Comprovante de Habilitação Profissional (UBAM/CBO)",
-      category: "comprovacao_profissional",
-      file_name: "certidao_regularidade_ubam.pdf",
-      file_path: "/docs/certidao_regularidade_ubam.pdf",
-      file_size: 320000,
-      mime_type: "application/pdf",
-      is_private: true,
-      uploaded_by: currentCase.professional_name,
-      uploaded_at: "2026-01-15",
-      notes: "Certidão de regularidade do musicoterapeuta anexada para fins de credenciamento.",
-    },
-  ]);
+  const { data: documents, setData: setDocuments, state, reload } = useClinicalData<MusicotherapyDocument[]>(
+    currentCase.id,
+    () => musicotherapyService.getDocuments(currentCase.id),
+    []
+  );
 
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadCategory, setUploadCategory] = useState<MusicotherapyDocument["category"]>("indicacao_prescricao");
   const [uploadNotes, setUploadNotes] = useState("");
   const [showUploadModal, setShowUploadModal] = useState(false);
 
-  const handleAddDocument = (e: React.FormEvent) => {
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleAddDocument = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadTitle.trim()) return;
+    if (!uploadTitle.trim() || !file) return;
+    setBusy(true);
+    try {
+      const saved = await musicotherapyService.uploadDocument(currentCase, file, {
+        title: uploadTitle.trim(),
+        category: uploadCategory,
+        notes: uploadNotes.trim(),
+      });
+      setDocuments((prev) => [saved, ...prev]);
+      setShowUploadModal(false);
+      setUploadTitle("");
+      setUploadNotes("");
+      setFile(null);
+    } catch (err) {
+      notifyNotSaved("Documento", err instanceof Error ? err.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
 
-    const newDoc: MusicotherapyDocument = {
-      id: `doc-${Date.now().toString(36)}`,
-      case_id: currentCase.id,
-      patient_id: currentCase.patient_id,
-      title: uploadTitle.trim(),
-      category: uploadCategory,
-      file_name: `${uploadTitle.toLowerCase().replace(/\s+/g, "_")}.pdf`,
-      file_path: `/docs/${uploadTitle.toLowerCase().replace(/\s+/g, "_")}.pdf`,
-      file_size: 210000,
-      mime_type: "application/pdf",
-      is_private: true,
-      uploaded_by: currentCase.professional_name,
-      uploaded_at: new Date().toISOString().split("T")[0],
-      notes: uploadNotes.trim() || undefined,
-    };
+  const handleOpen = async (doc: MusicotherapyDocument, download: boolean) => {
+    // Aberta já no clique: depois da resposta do servidor o navegador bloquearia a janela.
+    const tab = download ? null : window.open("", "_blank");
+    if (tab) tab.opener = null;
+    try {
+      const url = await musicotherapyService.getDocumentUrl(doc, download);
+      if (tab) tab.location.href = url;
+      else window.location.assign(url);
+    } catch (err) {
+      tab?.close();
+      alert(`Não foi possível abrir o documento. ${err instanceof Error ? err.message : ""}`);
+    }
+  };
 
-    setDocuments([newDoc, ...documents]);
-    setShowUploadModal(false);
-    setUploadTitle("");
-    setUploadNotes("");
+  const handleDelete = async (doc: MusicotherapyDocument) => {
+    if (!confirm(`Apagar de vez o documento "${doc.title}"?`)) return;
+    setBusy(true);
+    try {
+      await musicotherapyService.deleteDocument(doc);
+      setDocuments((prev) => prev.filter((d) => d.id !== doc.id));
+    } catch (err) {
+      alert(`O documento não foi apagado. ${err instanceof Error ? err.message : ""}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
+    <ClinicalLoadGate state={state} onRetry={reload}>
     <div className="space-y-6">
       {/* Header */}
       <div className={`p-6 rounded-2xl border shadow-sm ${
@@ -135,12 +124,13 @@ export const MusicTherapyDocumentsView: React.FC<MusicTherapyDocumentsViewProps>
 
         <div className="pt-4 flex items-center gap-2 text-xs text-slate-400">
           <Lock className="w-4 h-4 text-emerald-400" />
-          <span>Todos os arquivos são criptografados e acessíveis exclusivamente pela equipe autorizada do caso.</span>
+          <span>Arquivos em espaço privado: só o profissional responsável por este caso consegue abrir.</span>
         </div>
       </div>
 
       {/* Grid de Documentos */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {documents.length === 0 && <p className="text-xs text-slate-400">Nenhum documento anexado ainda.</p>}
         {documents.map((doc) => (
           <div
             key={doc.id}
@@ -159,7 +149,7 @@ export const MusicTherapyDocumentsView: React.FC<MusicTherapyDocumentsViewProps>
                   {doc.category === "relatorio" && "Relatório Anterior"}
                   {doc.category === "outro" && "Outro Documento"}
                 </span>
-                <span className="text-[10px] text-slate-500">{doc.uploaded_at}</span>
+                <span className="text-[10px] text-slate-500">{new Date(doc.uploaded_at).toLocaleDateString("pt-BR")}</span>
               </div>
 
               <h4 className="text-xs font-bold text-slate-100 mb-1 flex items-start gap-1.5">
@@ -176,22 +166,30 @@ export const MusicTherapyDocumentsView: React.FC<MusicTherapyDocumentsViewProps>
 
             <div className="flex items-center justify-between pt-3 mt-3 border-t border-slate-800 text-[11px]">
               <span className="text-slate-500 font-mono text-[10px]">
-                {(doc.file_size / 1024).toFixed(0)} KB • PDF
+                {(doc.file_size / 1024).toFixed(0)} KB • {doc.mime_type.split("/")[1].toUpperCase()}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
-                  onClick={() => alert(`Visualizando documento protegido: ${doc.title}`)}
+                  onClick={() => handleOpen(doc, false)}
                   className="p-1.5 hover:bg-slate-800 rounded-lg text-slate-300 hover:text-white transition"
                   title="Visualizar documento"
                 >
                   <Eye className="w-3.5 h-3.5" />
                 </button>
                 <button
-                  onClick={() => alert(`Baixando cópia autêntica: ${doc.file_name}`)}
+                  onClick={() => handleOpen(doc, true)}
                   className="p-1.5 hover:bg-slate-800 rounded-lg text-teal-400 hover:text-teal-300 transition"
                   title="Baixar arquivo"
                 >
                   <Download className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => handleDelete(doc)}
+                  className="p-1.5 hover:bg-rose-900/60 rounded-lg text-slate-400 hover:text-rose-300 transition"
+                  title="Apagar documento"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -250,11 +248,19 @@ export const MusicTherapyDocumentsView: React.FC<MusicTherapyDocumentsViewProps>
                 />
               </div>
 
-              <div className="p-3 bg-slate-950 border border-dashed border-slate-700 rounded-xl text-center space-y-1">
-                <UploadCloud className="w-6 h-6 text-teal-400 mx-auto" />
-                <span className="text-xs text-slate-300 block font-semibold">Arraste ou selecione o arquivo PDF</span>
-                <span className="text-[10px] text-slate-500 block">Tamanho máximo: 25MB • Formatos aceitos: PDF, PNG, JPEG</span>
-              </div>
+              <label className="block p-3 bg-slate-950 border border-dashed border-slate-700 rounded-xl space-y-2">
+                <span className="text-xs text-slate-300 flex items-center gap-2 font-semibold">
+                  <UploadCloud className="w-5 h-5 text-teal-400" /> Arquivo *
+                </span>
+                <input
+                  type="file"
+                  required
+                  accept={DOCUMENT_TYPES.join(",")}
+                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                  className="w-full text-xs text-slate-300"
+                />
+                <span className="text-[10px] text-slate-500 block">PDF, PNG ou JPEG, até 25 MB</span>
+              </label>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
                 <button
@@ -266,9 +272,10 @@ export const MusicTherapyDocumentsView: React.FC<MusicTherapyDocumentsViewProps>
                 </button>
                 <button
                   type="submit"
+                  disabled={busy}
                   className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md"
                 >
-                  Salvar Documento
+                  {busy ? "Enviando..." : "Salvar Documento"}
                 </button>
               </div>
             </form>
@@ -276,5 +283,6 @@ export const MusicTherapyDocumentsView: React.FC<MusicTherapyDocumentsViewProps>
         </div>
       )}
     </div>
+    </ClinicalLoadGate>
   );
 };

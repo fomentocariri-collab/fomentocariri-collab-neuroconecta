@@ -22,21 +22,44 @@ import {
   MusicotherapistQualification 
 } from "../../types/musicotherapy";
 import { musicotherapyService } from "../../services/musicotherapyService";
+<<<<<<< Updated upstream
 import { auditService } from "../../services/auditService";
+=======
+import { notifyNotSaved } from "../../utils/saveNotice";
+import { useCurrentUser } from "../../contexts/AuthContext";
+import { localDate } from "../../data/musicTherapyData";
+
+const ORIGIN_LABELS: Record<MusicotherapyIndication["origin"], string> = {
+  neuropediatria: "Neuropediatria",
+  psiquiatria: "Psiquiatria da Infância e Adolescência",
+  pediatria: "Pediatria Geral",
+  clinica_geral: "Clínica Geral",
+  escola_aee: "Equipe Escolar / AEE",
+  equipe_multidisciplinar: "Equipe Multidisciplinar (Fono/TO/Psi)",
+  demanda_espontanea: "Demanda Espontânea da Família",
+  outro: "Outro",
+};
+>>>>>>> Stashed changes
 
 interface MusicTherapyCaseManagementProps {
+  cases: MusicotherapyCase[];
   currentCase: MusicotherapyCase | null;
   onSelectCase: (c: MusicotherapyCase) => void;
+  onCaseOpened: (c: MusicotherapyCase) => void;
   isDark?: boolean;
 }
 
 export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProps> = ({
+  cases,
   currentCase,
   onSelectCase,
+  onCaseOpened,
   isDark = true,
 }) => {
-  const [cases, setCases] = useState<MusicotherapyCase[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, userProfile } = useCurrentUser();
+  // Fora do perfil profissional, este campo do cadastro guarda a CIPTEA.
+  const ownRegister = (userProfile.professionalRoleType && userProfile.professionalRegisterNumber) || "";
+  const [saving, setSaving] = useState(false);
   const [showNewCaseModal, setShowNewCaseModal] = useState(false);
   const [showIndicationModal, setShowIndicationModal] = useState(false);
   const [showQualificationModal, setShowQualificationModal] = useState(false);
@@ -44,106 +67,138 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
   // Form states - Case
   const [patientName, setPatientName] = useState("");
   const [patientBirthDate, setPatientBirthDate] = useState("");
-  const [patientPronouns, setPatientPronouns] = useState("ele/dele");
+  const [patientPronouns, setPatientPronouns] = useState("");
   const [patientCiptea, setPatientCiptea] = useState("");
-  const [patientDiagnosis, setPatientDiagnosis] = useState("laudo_formal");
-  const [professionalName, setProfessionalName] = useState("Musicoterapeuta Responsável");
-  const [professionalRegister, setProfessionalRegister] = useState("CBO 2263-05 / UBAM 0412");
+  const [patientDiagnosis, setPatientDiagnosis] = useState("nao_informado");
+  const [professionalName, setProfessionalName] = useState(userProfile.preferredName);
+  const [professionalRegister, setProfessionalRegister] = useState(ownRegister);
 
   // Form states - Indication
   const [prescriberName, setPrescriberName] = useState("");
-  const [prescriberSpecialty, setPrescriberSpecialty] = useState("Neuropediatria");
   const [prescriberRegister, setPrescriberRegister] = useState("");
   const [indicationOrigin, setIndicationOrigin] = useState<MusicotherapyIndication["origin"]>("neuropediatria");
-  const [recommendedFrequency, setRecommendedFrequency] = useState("1x por semana (50 minutos)");
+  const [recommendedFrequency, setRecommendedFrequency] = useState("");
   const [mentionedGoals, setMentionedGoals] = useState("");
-  const [indicationNotes, setIndicationNotes] = useState("");
+  const [indication, setIndication] = useState<MusicotherapyIndication | null>(null);
 
   // Form states - Qualification
-  const [degree, setDegree] = useState("Bacharelado em Musicoterapia / Especialização em Neurodivergência");
-  const [institution, setInstitution] = useState("Faculdade de Educação e Saúde");
-  const [registerInfo, setRegisterInfo] = useState("CBO 2263-05 | Associação Estadual de Musicoterapia");
+  const [degree, setDegree] = useState("");
+  const [institution, setInstitution] = useState("");
+  const [registerInfo, setRegisterInfo] = useState(ownRegister);
 
   // Feedback
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
-  // Load existing cases or initialize seed
-  useEffect(() => {
-    loadData();
-  }, []);
+  const say = (message: string) => {
+    setFeedbackMessage(message);
+    setTimeout(() => setFeedbackMessage(null), 3000);
+  };
 
-  const loadData = async () => {
-    setLoading(true);
+  /** Grava e só fecha a janela quando o banco confirma. */
+  const save = async (what: string, action: () => Promise<void>) => {
+    setSaving(true);
     try {
-      // Tenta buscar do Supabase
-      const remoteCases = await musicotherapyService.getCases();
-      if (remoteCases.length > 0) {
-        setCases(remoteCases);
-        if (!currentCase) {
-          onSelectCase(remoteCases[0]);
-        }
-      } else {
-        // Fallback local caso ainda não haja dados no banco
-        const local = localStorage.getItem("neuroconecta_mt_cases");
-        if (local) {
-          const parsed = JSON.parse(local);
-          setCases(parsed);
-          if (!currentCase && parsed.length > 0) onSelectCase(parsed[0]);
-        } else {
-          // Caso inicial padrão para demonstração clínica
-          const seedCase: MusicotherapyCase = {
-            id: "case-lucas-01",
-            patient_id: "pat-lucas-01",
-            patient_name: "Lucas Mendes Silva",
-            patient_birth_date: "2018-04-12",
-            patient_pronouns: "ele/dele",
-            patient_ciptea: "CIPTEA-CE 2026/089",
-            patient_diagnosis_status: "laudo_formal",
-            professional_id: "prof-mt-01",
-            professional_name: "Dra. Mariana Vasconcelos",
-            professional_register: "CBO 2263-05 / UBAM 0341",
-            start_date: "2026-02-10",
-            status: "active",
-            created_at: new Date().toISOString(),
-            created_by: "prof-mt-01",
-            updated_at: new Date().toISOString(),
-            updated_by: "prof-mt-01",
-          };
-          setCases([seedCase]);
-          onSelectCase(seedCase);
-          localStorage.setItem("neuroconecta_mt_cases", JSON.stringify([seedCase]));
-        }
-      }
-    } catch {
-      // Ignora e usa fallback
+      await action();
+    } catch (e) {
+      notifyNotSaved(what, e instanceof Error ? e.message : undefined);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const handleCreateCase = async (e: React.FormEvent) => {
+  const [indicationState, setIndicationState] = useState<"loading" | "ready" | "error">("loading");
+  const caseId = currentCase?.id;
+  useEffect(() => {
+    let active = true;
+    setIndicationState("loading");
+    setIndication(null);
+    if (!caseId) return;
+    musicotherapyService.getIndication(caseId).then(
+      (found) => {
+        if (!active) return;
+        setIndication(found);
+        setPrescriberName(found?.prescriber_name ?? "");
+        setPrescriberRegister(found?.prescriber_register ?? "");
+        setIndicationOrigin(found?.origin ?? "neuropediatria");
+        setRecommendedFrequency(found?.recommended_frequency ?? "");
+        setMentionedGoals(found?.mentioned_goals ?? "");
+        setIndicationState("ready");
+      },
+      () => active && setIndicationState("error")
+    );
+    return () => {
+      active = false;
+    };
+  }, [caseId]);
+
+  /** Lê antes de abrir: salvar por cima do que não foi lido apagaria a habilitação gravada. */
+  const openQualification = async () => {
+    if (!user) return;
+    try {
+      const found = await musicotherapyService.getQualification(user.id);
+      if (found) {
+        setDegree(found.degree);
+        setInstitution(found.institution);
+        setRegisterInfo(found.register_info);
+      }
+      setShowQualificationModal(true);
+    } catch (e) {
+      alert(`Não foi possível ler sua habilitação. ${e instanceof Error ? e.message : ""}`);
+    }
+  };
+
+  const handleCreateCase = (e: React.FormEvent) => {
     e.preventDefault();
     if (!patientName.trim()) return;
+    return save("Prontuário de musicoterapia", async () => {
+      const opened = await musicotherapyService.openCase({
+        patientName: patientName.trim(),
+        birthDate: patientBirthDate,
+        pronouns: patientPronouns.trim(),
+        ciptea: patientCiptea.trim(),
+        diagnosisStatus: patientDiagnosis,
+        professionalName: professionalName.trim(),
+        professionalRegister: professionalRegister.trim(),
+        startDate: localDate(),
+      });
+      onCaseOpened(opened);
+      setShowNewCaseModal(false);
+      setPatientName("");
+      setPatientBirthDate("");
+      setPatientPronouns("");
+      setPatientCiptea("");
+      setPatientDiagnosis("nao_informado");
+      say(`Prontuário de ${opened.patient_name} gravado no banco.`);
+    });
+  };
 
-    const newCase: MusicotherapyCase = {
-      id: `case-${Date.now().toString(36)}`,
-      patient_id: `pat-${Date.now().toString(36)}`,
-      patient_name: patientName.trim(),
-      patient_birth_date: patientBirthDate || undefined,
-      patient_pronouns: patientPronouns,
-      patient_ciptea: patientCiptea.trim() || undefined,
-      patient_diagnosis_status: patientDiagnosis,
-      professional_id: "current-user",
-      professional_name: professionalName.trim(),
-      professional_register: professionalRegister.trim(),
-      start_date: new Date().toISOString().split("T")[0],
-      status: "active",
-      created_at: new Date().toISOString(),
-      created_by: "current-user",
-      updated_at: new Date().toISOString(),
-      updated_by: "current-user",
-    };
+  const handleSaveIndication = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentCase) return;
+    return save("Encaminhamento", async () => {
+      setIndication(
+        await musicotherapyService.saveIndication({
+          id: indication?.id ?? crypto.randomUUID(),
+          case_id: currentCase.id,
+          patient_id: currentCase.patient_id,
+          indication_date: indication?.indication_date ?? localDate(),
+          prescriber_name: prescriberName.trim(),
+          prescriber_specialty: ORIGIN_LABELS[indicationOrigin],
+          prescriber_register: prescriberRegister.trim(),
+          origin: indicationOrigin,
+          recommended_frequency: recommendedFrequency.trim(),
+          recommended_duration: indication?.recommended_duration ?? "",
+          mentioned_goals: mentionedGoals.trim(),
+          notes: indication?.notes ?? "",
+          created_by: currentCase.professional_id,
+        })
+      );
+      setShowIndicationModal(false);
+      say("Encaminhamento gravado no banco.");
+    });
+  };
 
+<<<<<<< Updated upstream
     try {
       await musicotherapyService.saveCase(newCase);
     } catch {
@@ -158,6 +213,24 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
     setPatientName("");
     setFeedbackMessage(`Prontuário de Musicoterapia criado para ${newCase.patient_name}`);
     setTimeout(() => setFeedbackMessage(null), 3000);
+=======
+  const handleSaveQualification = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    return save("Habilitação profissional", async () => {
+      await musicotherapyService.saveQualification({
+        professional_id: user.id,
+        professional_name: userProfile.preferredName,
+        degree: degree.trim(),
+        institution: institution.trim(),
+        qualification_type: "graduacao",
+        completion_date: "",
+        register_info: registerInfo.trim(),
+      });
+      setShowQualificationModal(false);
+      say("Habilitação gravada no banco.");
+    });
+>>>>>>> Stashed changes
   };
 
   return (
@@ -193,7 +266,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
               <FolderPlus className="w-4 h-4" /> Novo Prontuário
             </button>
             <button
-              onClick={() => setShowQualificationModal(true)}
+              onClick={openQualification}
               className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
               title="Registro e Habilitação Profissional do Musicoterapeuta (CBO 2263-05)"
             >
@@ -208,7 +281,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
             <div className={`p-3 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
               <span className="text-slate-400 font-semibold block">Musicoterapeuta Responsável:</span>
               <span className="font-bold text-slate-200">{currentCase.professional_name}</span>
-              <span className="text-[11px] text-teal-400 block mt-0.5">{currentCase.professional_register || "CBO 2263-05"}</span>
+              <span className="text-[11px] text-teal-400 block mt-0.5">{currentCase.professional_register || "Registro não informado"}</span>
             </div>
 
             <div className={`p-3 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
@@ -219,21 +292,30 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                   {currentCase.status === "active" ? "Acompanhamento Ativo" : currentCase.status}
                 </span>
               </div>
-              <span className="text-[11px] text-slate-500 block mt-0.5">Assinatura Eletrônica Habilitada</span>
+              
             </div>
 
             <div className={`p-3 rounded-xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
               <div className="flex items-center justify-between">
                 <span className="text-slate-400 font-semibold">Encaminhamento / Prescrição:</span>
                 <button 
+                  disabled={indicationState !== "ready"}
                   onClick={() => setShowIndicationModal(true)}
                   className="text-[11px] font-bold text-teal-400 hover:underline flex items-center gap-0.5"
                 >
                   <Edit3 className="w-3 h-3" /> Detalhes
                 </button>
               </div>
-              <span className="font-bold text-slate-200 block mt-0.5">Neuropediatria / Saúde Mental</span>
-              <span className="text-[11px] text-slate-500 block">Indicação clínica multidisciplinar vinculada</span>
+              <span className="font-bold text-slate-200 block mt-0.5">
+                {indicationState === "error"
+                  ? "Não foi possível ler agora"
+                  : indicationState === "loading"
+                  ? "Carregando..."
+                  : indication
+                  ? ORIGIN_LABELS[indication.origin]
+                  : "Não informado"}
+              </span>
+              {indication && <span className="text-[11px] text-slate-500 block">{indication.prescriber_name}</span>}
             </div>
           </div>
         )}
@@ -346,6 +428,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                 <label className="block font-semibold text-slate-300 mb-1">Musicoterapeuta Responsável Técnico</label>
                 <input
                   type="text"
+                  required
                   value={professionalName}
                   onChange={(e) => setProfessionalName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 mb-2 focus:outline-none focus:border-teal-500"
@@ -369,6 +452,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                 </button>
                 <button
                   type="submit"
+                  disabled={saving}
                   className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md"
                 >
                   Criar Prontuário
@@ -391,14 +475,15 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
             </div>
 
             <div className="p-3 bg-amber-950/30 border border-amber-800/60 rounded-xl text-[11px] text-amber-200 leading-relaxed">
-              <strong>Classificação Brasileira de Ocupações (CBO 2263-05):</strong> A prática clínica de musicoterapia requer formação de nível superior (Graduação ou Especialização/Pós-Graduação Lato Sensu reconhecida pelo MEC). Os dados aqui inseridos conferem valor técnico e validade jurídica aos relatórios emitidos.
+              <strong>Classificação Brasileira de Ocupações (CBO 2263-05):</strong> A prática clínica de musicoterapia requer formação de nível superior (Graduação ou Especialização/Pós-Graduação Lato Sensu reconhecida pelo MEC).
             </div>
 
-            <div className="space-y-3 text-xs">
+            <form onSubmit={handleSaveQualification} className="space-y-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-300 mb-1">Titulação Acadêmica</label>
                 <input
                   type="text"
+                  required
                   value={degree}
                   onChange={(e) => setDegree(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
@@ -409,6 +494,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                 <label className="block font-semibold text-slate-300 mb-1">Instituição de Ensino Formadora</label>
                 <input
                   type="text"
+                  required
                   value={institution}
                   onChange={(e) => setInstitution(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
@@ -419,6 +505,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                 <label className="block font-semibold text-slate-300 mb-1">Registro / Associação Profissional (UBAM ou Regional)</label>
                 <input
                   type="text"
+                  required
                   value={registerInfo}
                   onChange={(e) => setRegisterInfo(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
@@ -434,18 +521,14 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                   Fechar
                 </button>
                 <button
-                  type="button"
-                  onClick={() => {
-                    setShowQualificationModal(false);
-                    setFeedbackMessage("Dados de habilitação do musicoterapeuta atualizados.");
-                    setTimeout(() => setFeedbackMessage(null), 3000);
-                  }}
-                  className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md"
+                  type="submit"
+                  disabled={saving}
+                  className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md disabled:opacity-50"
                 >
                   Salvar Habilitação
                 </button>
               </div>
-            </div>
+            </form>
           </div>
         </div>
       )}
@@ -461,13 +544,14 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
               <button onClick={() => setShowIndicationModal(false)} className="text-slate-400 hover:text-white">✕</button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <form onSubmit={handleSaveIndication} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-300 mb-1">Nome do Profissional Prescritor</label>
                   <input
                     type="text"
-                    value={prescriberName || "Dr. Carlos Eduardo Queiroz"}
+                    required
+                    value={prescriberName}
                     onChange={(e) => setPrescriberName(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
                   />
@@ -476,7 +560,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                   <label className="block font-semibold text-slate-300 mb-1">CRM / CRP / Registro</label>
                   <input
                     type="text"
-                    value={prescriberRegister || "CRM-CE 14205 - RQE 8920"}
+                    value={prescriberRegister}
                     onChange={(e) => setPrescriberRegister(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
                   />
@@ -491,12 +575,9 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                     onChange={(e) => setIndicationOrigin(e.target.value as any)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100"
                   >
-                    <option value="neuropediatria">Neuropediatria</option>
-                    <option value="psiquiatria">Psiquiatria da Infância e Adolescência</option>
-                    <option value="pediatria">Pediatria Geral</option>
-                    <option value="escola_aee">Equipe Escolar / AEE</option>
-                    <option value="equipe_multidisciplinar">Equipe Multidisciplinar (Fono/TO/Psi)</option>
-                    <option value="demanda_espontanea">Demanda Espontânea da Família</option>
+                    {Object.entries(ORIGIN_LABELS).map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -514,7 +595,8 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                 <label className="block font-semibold text-slate-300 mb-1">Objetivos Destacados no Encaminhamento</label>
                 <textarea
                   rows={2}
-                  value={mentionedGoals || "Desenvolvimento da comunicação expressiva, ampliação de turnos interacionais e regulação sensorial acústica."}
+                  value={mentionedGoals}
+                  placeholder="Ex.: comunicação expressiva, turnos interacionais, regulação sensorial"
                   onChange={(e) => setMentionedGoals(e.target.value)}
                   className="w-full p-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 focus:outline-none focus:border-teal-500"
                 />
@@ -529,18 +611,14 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                   Fechar
                 </button>
                 <button
-                  type="button"
-                  onClick={() => {
-                    setShowIndicationModal(false);
-                    setFeedbackMessage("Encaminhamento clínico vinculado ao prontuário.");
-                    setTimeout(() => setFeedbackMessage(null), 3000);
-                  }}
-                  className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md"
+                  type="submit"
+                  disabled={saving}
+                  className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md disabled:opacity-50"
                 >
                   Salvar Encaminhamento
                 </button>
               </div>
-            </div>
+            </form>
           </div>
         </div>
       )}

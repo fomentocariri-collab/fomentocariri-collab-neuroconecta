@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { 
   MusicTherapySession, 
   MusicTherapySessionGoal, 
@@ -20,10 +20,100 @@ import {
   AlertTriangle 
 } from "lucide-react";
 
+import { isSigned } from "../../data/musicTherapyData";
+import { useClinicalData } from "../../hooks/useClinicalData";
+import { musicotherapyService } from "../../services/musicotherapyService";
+import { MusicotherapyCase, MusicotherapySessionAddendum } from "../../types/musicotherapy";
+import { notifyNotSaved } from "../../utils/saveNotice";
+import { ClinicalLoadGate } from "./ClinicalLoadGate";
+
+/** Correções de uma sessão assinada. O texto original nunca muda. */
+const Addenda: React.FC<{ session: MusicTherapySession; currentCase: MusicotherapyCase; onSaved: () => void }> = ({
+  session,
+  currentCase,
+  onSaved,
+}) => {
+  const { data, setData, state, reload } = useClinicalData<MusicotherapySessionAddendum[]>(
+    session.id,
+    () => musicotherapyService.getAddenda(session.id),
+    []
+  );
+  const [text, setText] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const saved = await musicotherapyService.addAddendum({
+        id: crypto.randomUUID(),
+        session_id: session.id,
+        addendum_text: text.trim(),
+        reason: reason.trim(),
+        author_id: currentCase.professional_id,
+        author_name: currentCase.professional_name,
+      });
+      setData((prev) => [...prev, saved]);
+      setText("");
+      setReason("");
+      onSaved();
+    } catch (err) {
+      notifyNotSaved("Adendo", err instanceof Error ? err.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 text-xs">
+      <h3 className="font-bold uppercase tracking-wider text-rose-400">Adendos</h3>
+      <ClinicalLoadGate state={state} onRetry={reload}>
+        {data.map((a) => (
+          <div key={a.id} className="p-3 rounded-2xl border border-slate-800 bg-slate-950 text-slate-200 space-y-1">
+            <p className="text-[11px] text-slate-400">
+              Adendo {a.version_number}, {a.author_name}, {new Date(a.created_at).toLocaleString("pt-BR")}. Motivo: {a.reason}
+            </p>
+            <p className="whitespace-pre-wrap">{a.addendum_text}</p>
+          </div>
+        ))}
+        <form onSubmit={save} className="space-y-2 no-print">
+          <input
+            required
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            aria-label="Motivo do adendo"
+            placeholder="Motivo da correção"
+            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
+          />
+          <textarea
+            required
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            aria-label="Texto do adendo"
+            placeholder="Texto do adendo"
+            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100"
+          />
+          <button
+            type="submit"
+            disabled={saving || !text.trim() || !reason.trim()}
+            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold disabled:opacity-50"
+          >
+            {saving ? "Salvando..." : "Adicionar adendo"}
+          </button>
+        </form>
+      </ClinicalLoadGate>
+    </div>
+  );
+};
+
 interface MusicTherapySessionDetailModalProps {
   session: MusicTherapySession | null;
   isOpen: boolean;
   onClose: () => void;
+  currentCase: MusicotherapyCase;
+  onAddendumSaved: () => void;
   isDark?: boolean;
 }
 
@@ -31,6 +121,8 @@ export const MusicTherapySessionDetailModal: React.FC<MusicTherapySessionDetailM
   session,
   isOpen,
   onClose,
+  currentCase,
+  onAddendumSaved,
   isDark = true,
 }) => {
   if (!isOpen || !session) return null;
@@ -54,7 +146,7 @@ export const MusicTherapySessionDetailModal: React.FC<MusicTherapySessionDetailM
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-teal-500">Prontuário de Musicoterapia</span>
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30 flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3" /> Auditado
+              <ShieldCheck className="w-3 h-3" /> {isSigned(session) ? "Assinada" : "Rascunho"}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -186,7 +278,7 @@ export const MusicTherapySessionDetailModal: React.FC<MusicTherapySessionDetailM
                   <span className={`text-sm font-black ${
                     r.score >= 4 ? "text-emerald-400" : r.score === 3 ? "text-teal-300" : "text-amber-400"
                   }`}>
-                    {r.score} / 5
+                    {r.score || "—"} / 5
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-400 leading-tight truncate" title={r.descriptor}>
@@ -215,7 +307,7 @@ export const MusicTherapySessionDetailModal: React.FC<MusicTherapySessionDetailM
         </div>
 
         {/* Recomendações e Alertas */}
-        {(session.interdisciplinaryAlignment || session.recommendationsForFamily || session.sensoryAlerts) && (
+        {(session.interdisciplinaryAlignment || session.recommendationsForFamily) && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             {session.interdisciplinaryAlignment && (
               <div className={`p-3 rounded-2xl border ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
@@ -232,18 +324,20 @@ export const MusicTherapySessionDetailModal: React.FC<MusicTherapySessionDetailM
           </div>
         )}
 
-        {/* Audit Footer */}
-        <div className={`p-3 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] ${
-          isDark ? "bg-slate-950 border-slate-800 text-slate-400" : "bg-slate-100 border-slate-200 text-slate-600"
-        }`}>
-          <div className="flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-teal-400" />
-            <span>Trilha de Auditoria Clínica Idempotente (LGPD / Prontuário Eletrônico)</span>
-          </div>
-          <span className="font-mono text-[10px] text-teal-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
-            Hash: {session.audit.auditHash}
-          </span>
-        </div>
+        {session.sensoryAlerts && (
+          <p className="text-xs text-amber-400"><strong>Alertas sensoriais:</strong> {session.sensoryAlerts}</p>
+        )}
+
+        {isSigned(session) && (
+          <>
+            <Addenda session={session} currentCase={currentCase} onSaved={onAddendumSaved} />
+            <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
+              <ShieldCheck className="w-4 h-4 text-teal-400" />
+              Assinada por {session.therapistName}
+              {session.signedAt && ` em ${new Date(session.signedAt).toLocaleString("pt-BR")}`}
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

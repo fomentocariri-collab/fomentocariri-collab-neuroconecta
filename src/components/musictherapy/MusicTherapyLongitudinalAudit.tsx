@@ -27,7 +27,7 @@ import {
   Award, 
   Printer, 
   Plus, 
-  RotateCcw, 
+  Pencil, 
   FileText, 
   Eye, 
   Trash2, 
@@ -38,37 +38,44 @@ import {
   Filter
 } from "lucide-react";
 import { MusicTherapySessionDetailModal } from "./MusicTherapySessionDetailModal";
+import { isSigned } from "../../data/musicTherapyData";
+import { MusicotherapyCase } from "../../types/musicotherapy";
 
 interface MusicTherapyLongitudinalAuditProps {
+  currentCase: MusicotherapyCase;
   sessions: MusicTherapySession[];
   onNewSession: () => void;
-  onDeleteSession?: (id: string) => void;
-  onResetSeed?: () => void;
+  onEditDraft: (session: MusicTherapySession) => void;
+  onDeleteDraft: (session: MusicTherapySession) => void;
+  onAddendumSaved: (sessionId: string) => void;
   isDark?: boolean;
 }
 
+const average = (s: MusicTherapySession): number => {
+  const scores = (Object.values(s.observedResponses) as MusicTherapySessionResponse[]).map((r) => r.score).filter((n) => n > 0);
+  return scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+};
+
+const statusLabel = (s: MusicTherapySession): string => {
+  if (!isSigned(s)) return s.status === "cancelled" ? "Cancelada" : "Rascunho";
+  const when = s.signedAt ? ` em ${new Date(s.signedAt).toLocaleDateString("pt-BR")}` : "";
+  return `Assinada${when}${s.status === "corrected_by_addendum" ? ", com adendo" : ""}`;
+};
+
 export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAuditProps> = ({
+  currentCase,
   sessions,
   onNewSession,
-  onDeleteSession,
-  onResetSeed,
+  onEditDraft,
+  onDeleteDraft,
+  onAddendumSaved,
   isDark = true,
 }) => {
   const [selectedSessionForModal, setSelectedSessionForModal] = useState<MusicTherapySession | null>(null);
-  const [filterPatient, setFilterPatient] = useState<string>("todos");
 
-  // Sorted sessions chronologically
-  const sortedSessions = [...sessions].sort((a, b) => 
-    new Date(a.date).getTime() - new Date(b.date).getTime()
-  );
-
-  // Filtered by patient if selected
-  const displayedSessions = filterPatient === "todos" 
-    ? sortedSessions 
-    : sortedSessions.filter(s => s.patientName === filterPatient);
-
-  // Unique patient names for filter
-  const patientNames = Array.from(new Set(sessions.map(s => s.patientName)));
+  const sortedSessions = [...sessions].sort((a, b) => a.date.localeCompare(b.date) || a.sessionNumber - b.sessionNumber);
+  /** Gráficos e médias usam só o que foi assinado. */
+  const displayedSessions = sortedSessions.filter(isSigned);
 
   // Prepare data for longitudinal line chart
   const lineChartData = displayedSessions.map((s) => ({
@@ -80,9 +87,7 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
     Comunicação: s.observedResponses.comunicacao?.score || 0,
     Autorregulação: s.observedResponses.autorregulacao?.score || 0,
     Comportamento: s.observedResponses.comportamento?.score || 0,
-    Media: Number((
-      (Object.values(s.observedResponses) as MusicTherapySessionResponse[]).reduce((sum, r) => sum + r.score, 0) / 6
-    ).toFixed(1))
+    Media: Number(average(s).toFixed(1))
   }));
 
   // Prepare radar chart data comparing First Session vs Latest Session
@@ -129,12 +134,8 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
   ];
 
   // Calculate overall clinical progression
-  const firstAvg = firstSession
-    ? (Object.values(firstSession.observedResponses) as MusicTherapySessionResponse[]).reduce((sum, r) => sum + r.score, 0) / 6
-    : 0;
-  const lastAvg = lastSession
-    ? (Object.values(lastSession.observedResponses) as MusicTherapySessionResponse[]).reduce((sum, r) => sum + r.score, 0) / 6
-    : 0;
+  const firstAvg = firstSession ? average(firstSession) : 0;
+  const lastAvg = lastSession ? average(lastSession) : 0;
   const improvementPct = firstAvg > 0 ? Math.round(((lastAvg - firstAvg) / firstAvg) * 100) : 0;
 
   const handlePrint = () => {
@@ -152,7 +153,7 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-teal-500">Histórico Longitudinal Auditável</span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30 flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3" /> Auditado NC-A1
+                <ShieldCheck className="w-3 h-3" /> Gravado no banco
               </span>
             </div>
             <h2 className="text-2xl font-black">Evolução Clínica de Musicoterapia</h2>
@@ -163,21 +164,6 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
 
           {/* Top Actions */}
           <div className="flex flex-wrap items-center gap-2 no-print">
-            {patientNames.length > 1 && (
-              <select
-                value={filterPatient}
-                onChange={(e) => setFilterPatient(e.target.value)}
-                className={`px-3 py-2 text-xs rounded-xl border font-bold ${
-                  isDark ? "bg-slate-950 border-slate-800 text-slate-200" : "bg-slate-50 border-slate-300 text-slate-900"
-                }`}
-              >
-                <option value="todos">Todos os Pacientes ({sessions.length})</option>
-                {patientNames.map(name => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
-            )}
-
             <button
               type="button"
               onClick={handlePrint}
@@ -186,17 +172,6 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
               <Printer className="w-3.5 h-3.5 text-teal-400" />
               <span>Imprimir Relatório</span>
             </button>
-
-            {onResetSeed && (
-              <button
-                type="button"
-                onClick={onResetSeed}
-                title="Restaurar sessões de exemplo para demonstração"
-                className="px-3 py-2 rounded-xl border border-slate-800 text-slate-400 hover:text-slate-200 text-xs transition"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
 
             <button
               type="button"
@@ -209,15 +184,15 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
           </div>
         </div>
 
-        {/* 4 Quick Stat Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-5 border-t border-slate-800/60">
+        {/* Resumo */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-6 pt-5 border-t border-slate-800/60">
           <div className={`p-4 rounded-2xl border ${isDark ? "bg-slate-950/70 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
-            <span className="text-[11px] text-slate-400 block font-semibold">Sessões Auditadas</span>
+            <span className="text-[11px] text-slate-400 block font-semibold">Sessões Assinadas</span>
             <div className="flex items-baseline gap-2 mt-1">
               <span className="text-2xl font-black text-teal-400">{displayedSessions.length}</span>
               <span className="text-xs text-slate-500 font-bold">registros</span>
             </div>
-            <p className="text-[10px] text-slate-500 mt-1">Trilha auditável contínua</p>
+            <p className="text-[10px] text-slate-500 mt-1">{sessions.length - displayedSessions.length} em rascunho</p>
           </div>
 
           <div className={`p-4 rounded-2xl border ${isDark ? "bg-slate-950/70 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
@@ -240,14 +215,6 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
             <p className="text-[10px] text-slate-500 mt-1">Escala de resposta observada</p>
           </div>
 
-          <div className={`p-4 rounded-2xl border ${isDark ? "bg-slate-950/70 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
-            <span className="text-[11px] text-slate-400 block font-semibold">Integração Interdisciplinar</span>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-indigo-400">100%</span>
-              <Award className="w-4 h-4 text-indigo-400" />
-            </div>
-            <p className="text-[10px] text-slate-500 mt-1">Alinhamento com PEI & PTS</p>
-          </div>
         </div>
       </div>
 
@@ -343,12 +310,6 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
                 </RadarChart>
               </ResponsiveContainer>
             </div>
-
-            <div className={`p-2.5 rounded-2xl text-[11px] leading-tight border text-center ${
-              isDark ? "bg-slate-950/80 border-slate-800 text-slate-300" : "bg-teal-50 border-teal-200 text-teal-900"
-            }`}>
-              Maior expansão observada em <strong>Tolerância Sensorial</strong> e <strong>Interação Social</strong>.
-            </div>
           </div>
         </div>
       )}
@@ -364,11 +325,11 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
               <span>Prontuário Cronológico Auditável</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Todos os registros mantêm hash de verificação, data de assinatura e conformidade LGPD.
+              Sessões de {currentCase.patient_name}. Rascunhos podem ser editados; sessões assinadas só recebem adendo.
             </p>
           </div>
           <span className="text-xs font-bold text-slate-400 self-start sm:self-auto">
-            {displayedSessions.length} sessões listadas
+            {sortedSessions.length} sessões listadas
           </span>
         </div>
 
@@ -381,18 +342,19 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
                 <th className="py-3 px-3"># Sessão</th>
                 <th className="py-3 px-3">Data / Contexto</th>
                 <th className="py-3 px-3">Paciente</th>
-                <th className="py-3 px-3">Terapeuta (UBAM)</th>
+                <th className="py-3 px-3">Terapeuta</th>
                 <th className="py-3 px-3">Objetivos</th>
                 <th className="py-3 px-3">Média</th>
-                <th className="py-3 px-3">Hash Auditoria</th>
+                <th className="py-3 px-3">Situação</th>
                 <th className="py-3 px-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/40">
-              {displayedSessions.map((sess) => {
-                const avg = (
-                  (Object.values(sess.observedResponses) as MusicTherapySessionResponse[]).reduce((sum, r) => sum + r.score, 0) / 6
-                ).toFixed(1);
+              {sortedSessions.length === 0 && (
+                <tr><td colSpan={8} className="py-6 text-center text-slate-400">Nenhuma sessão registrada ainda.</td></tr>
+              )}
+              {sortedSessions.map((sess) => {
+                const avg = average(sess) ? average(sess).toFixed(1) : "—";
                 const selectedGoalsCount = (Object.values(sess.goals) as MusicTherapySessionGoal[]).filter(g => g.selected).length;
 
                 return (
@@ -414,7 +376,7 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <div>{sess.therapistName}</div>
-                      <div className="text-[10px] text-teal-500 font-mono">{sess.therapistRegister || "UBAM"}</div>
+                      <div className="text-[10px] text-teal-500 font-mono">{sess.therapistRegister || ""}</div>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold">
@@ -432,8 +394,8 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
                         {avg} / 5
                       </span>
                     </td>
-                    <td className="py-3 px-3 font-mono text-[10px] text-slate-400 whitespace-nowrap">
-                      {sess.audit.auditHash}
+                    <td className="py-3 px-3 text-[11px] text-slate-400 whitespace-nowrap">
+                      {statusLabel(sess)}
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
@@ -445,19 +407,27 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </button>
-                        {onDeleteSession && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirm(`Deseja remover o registro da sessão #${sess.sessionNumber}?`)) {
-                                onDeleteSession(sess.id);
-                              }
-                            }}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-400 hover:text-rose-300 transition"
-                            title="Remover Registro"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        {sess.status === "draft" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onEditDraft(sess)}
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+                              title="Continuar rascunho"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`Apagar o rascunho da sessão #${sess.sessionNumber}?`)) onDeleteDraft(sess);
+                              }}
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-400 hover:text-rose-300 transition"
+                              title="Apagar rascunho"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -474,6 +444,8 @@ export const MusicTherapyLongitudinalAudit: React.FC<MusicTherapyLongitudinalAud
         session={selectedSessionForModal}
         isOpen={!!selectedSessionForModal}
         onClose={() => setSelectedSessionForModal(null)}
+        currentCase={currentCase}
+        onAddendumSaved={() => selectedSessionForModal && onAddendumSaved(selectedSessionForModal.id)}
         isDark={isDark}
       />
     </div>

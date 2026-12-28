@@ -36,7 +36,6 @@ import { SoundEnvironment } from "./sound/SoundEnvironment";
 import { GuidedSoundExperiences } from "./sound/GuidedSoundExperiences";
 import { PentatonicPianoAm } from "./musictherapy/PentatonicPianoAm";
 import { MusicTherapySession } from "../types";
-import { INITIAL_LONGITUDINAL_SESSIONS } from "../data/musicTherapyData";
 import { MusicTherapySessionFlow } from "./musictherapy/MusicTherapySessionFlow";
 import { MusicTherapyLongitudinalAudit } from "./musictherapy/MusicTherapyLongitudinalAudit";
 import { MusicTherapyCaseManagement } from "./musictherapy/MusicTherapyCaseManagement";
@@ -46,7 +45,14 @@ import { MusicTherapyIndicatorsView } from "./musictherapy/MusicTherapyIndicator
 import { MusicTherapyReportGenerator } from "./musictherapy/MusicTherapyReportGenerator";
 import { MusicTherapyDocumentsView } from "./musictherapy/MusicTherapyDocumentsView";
 import { MusicotherapyCase } from "../types/musicotherapy";
+<<<<<<< Updated upstream
 import { auditService } from "../services/auditService";
+=======
+import { useAccess } from "../contexts/AccessContext";
+import { useClinicalData } from "../hooks/useClinicalData";
+import { musicotherapyService } from "../services/musicotherapyService";
+import { ClinicalLoadGate } from "./musictherapy/ClinicalLoadGate";
+>>>>>>> Stashed changes
 
 interface MusicotherapyHubProps {
   isDark?: boolean;
@@ -138,6 +144,8 @@ const SOUND_PRESETS: SoundPreset[] = [
   },
 ];
 
+const OPEN_CASE_KEY = "neuroconecta_mt_open_case_id";
+
 export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = false }) => {
   const [mainSection, setMainSection] = useState<
     | "historico"
@@ -151,58 +159,34 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
     | "documentos"
   >("historico");
 
-  const [currentCase, setCurrentCase] = useState<MusicotherapyCase>(() => {
-    try {
-      const saved = localStorage.getItem("neuroconecta_active_mt_case");
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return {
-      id: "case-lucas-01",
-      patient_id: "pat-lucas-01",
-      patient_name: "Lucas Mendes Silva",
-      patient_birth_date: "2018-04-12",
-      patient_pronouns: "ele/dele",
-      patient_ciptea: "CIPTEA-CE 2026/089",
-      patient_diagnosis_status: "laudo_formal",
-      professional_id: "prof-mt-01",
-      professional_name: "Dra. Mariana Vasconcelos",
-      professional_register: "CBO 2263-05 / UBAM 0341",
-      start_date: "2026-02-10",
-      status: "active",
-      created_at: new Date().toISOString(),
-      created_by: "prof-mt-01",
-      updated_at: new Date().toISOString(),
-      updated_by: "prof-mt-01",
-    };
-  });
+  const { data: cases, setData: setCases, state: casesState, reload: reloadCases } = useClinicalData<MusicotherapyCase[]>(
+    clinical ? "cases" : null,
+    () => musicotherapyService.getCases(),
+    []
+  );
+  // No aparelho fica só qual caso estava aberto, nunca o conteúdo.
+  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(() => localStorage.getItem(OPEN_CASE_KEY));
+  const currentCase = cases.find((c) => c.id === selectedCaseId) ?? cases[0] ?? null;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("neuroconecta_active_mt_case", JSON.stringify(currentCase));
-    } catch {}
-  }, [currentCase]);
+  const { data: sessions, setData: setSessions, state: sessionsState, reload: reloadSessions } = useClinicalData<MusicTherapySession[]>(
+    currentCase?.id ?? null,
+    () => musicotherapyService.getSessions(currentCase!.id),
+    []
+  );
+  const [draft, setDraft] = useState<MusicTherapySession | undefined>();
 
-  const [sessions, setSessions] = useState<MusicTherapySession[]>(() => {
-    try {
-      const saved = localStorage.getItem("neuroconecta_musictherapy_sessions");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.warn("Erro ao carregar sessões de musicoterapia:", e);
-    }
-    return INITIAL_LONGITUDINAL_SESSIONS;
-  });
+  const openCase = (c: MusicotherapyCase) => {
+    localStorage.setItem(OPEN_CASE_KEY, c.id);
+    setSelectedCaseId(c.id);
+    setDraft(undefined);
+  };
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("neuroconecta_musictherapy_sessions", JSON.stringify(sessions));
-    } catch (e) {
-      console.warn("Erro ao persistir sessões de musicoterapia:", e);
-    }
-  }, [sessions]);
+  const startSession = (existing?: MusicTherapySession) => {
+    setDraft(existing);
+    setMainSection("nova_sessao");
+  };
 
+<<<<<<< Updated upstream
   const handleSaveSession = (newSession: MusicTherapySession) => {
     setSessions((prev) => {
       const existingIdx = prev.findIndex((s) => s.id === newSession.id);
@@ -213,31 +197,25 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
       }
       return [...prev, newSession];
     });
+=======
+  const handleSaveSession = async (session: MusicTherapySession, sign: boolean) => {
+    const saved = await musicotherapyService.saveSession(session, currentCase!, sign);
+    setSessions((prev) => [...prev.filter((s) => s.id !== saved.id), saved]);
+    setDraft(undefined);
+>>>>>>> Stashed changes
     setMainSection("historico");
   };
 
-  const handleDeleteSession = (sessionId: string) => {
-    setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-    auditService.log({
-      action: "RECORD_DELETED",
-      entityType: "musicotherapy_session",
-      entityId: sessionId,
-      source: "MusicotherapyHub",
-    });
-  };
-
-  const handleResetSeed = () => {
-    if (confirm("Deseja restaurar as sessões de exemplo do histórico longitudinal?")) {
-      setSessions(INITIAL_LONGITUDINAL_SESSIONS);
-      try {
-        localStorage.setItem("neuroconecta_musictherapy_sessions", JSON.stringify(INITIAL_LONGITUDINAL_SESSIONS));
-      } catch (e) {
-        console.warn(e);
-      }
+  const handleDeleteDraft = async (session: MusicTherapySession) => {
+    try {
+      await musicotherapyService.deleteDraftSession(session.id);
+      setSessions((prev) => prev.filter((s) => s.id !== session.id));
+    } catch (e) {
+      alert(`O rascunho não foi apagado. ${e instanceof Error ? e.message : ""}`);
     }
   };
 
-  const nextSessionNumber = sessions.length > 0 ? Math.max(...sessions.map((s) => s.sessionNumber)) + 1 : 1;
+  const nextSessionNumber = Math.max(0, ...sessions.map((s) => s.sessionNumber)) + 1;
 
   const [activeMode, setActiveMode] = useState<
     "player" | "teclado_432" | "pausa_2min" | "explorar" | "ambiente" | "preparar_tarefa" | "descompressao" | "som_movimento" | "favoritos"
@@ -512,7 +490,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
               }`}
             >
               <Activity className="w-4 h-4 text-teal-300" />
-              <span>Histórico Longitudinal Auditável</span>
+              <span>Histórico de Sessões</span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-950/40 text-teal-200 font-black">
                 {sessions.length}
               </span>
@@ -520,7 +498,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
 
             <button
               type="button"
-              onClick={() => setMainSection("nova_sessao")}
+              onClick={() => startSession()}
               className={`px-4 py-2.5 rounded-2xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-sm ${
                 mainSection === "nova_sessao"
                   ? "bg-emerald-600 text-white shadow-emerald-600/30 ring-2 ring-emerald-400/20"
@@ -547,7 +525,7 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
 
           <div className="hidden lg:flex items-center gap-2 pr-2 text-[11px] text-slate-400 shrink-0">
             <ShieldCheck className="w-4 h-4 text-teal-400" />
-            <span>Estrutura Clínica Auditável • Protocolo NC-MT1</span>
+            <span>Gravado no banco • Protocolo NC-MT1</span>
           </div>
         </div>
 
@@ -641,83 +619,85 @@ export const MusicotherapyHub: React.FC<MusicotherapyHubProps> = ({ isDark = fal
 
           <div className="flex items-center gap-2 px-2 text-[11px]">
             <span className="text-slate-400 font-medium">Paciente:</span>
-            <span className="text-teal-400 font-bold">{currentCase.patient_name}</span>
+            <span className="text-teal-400 font-bold">{currentCase?.patient_name ?? "nenhum"}</span>
           </div>
         </div>
       </div>
 
-      {/* VIEW 0: Painel de Gestão de Casos Clínicos & Prontuários */}
-      {mainSection === "painel_caso" && (
-        <MusicTherapyCaseManagement
-          currentCase={currentCase}
-          onSelectCase={(selected) => setCurrentCase(selected)}
-          isDark={isDark}
-        />
-      )}
+      {clinical && mainSection !== "laboratorio_sons" && (
+        <ClinicalLoadGate state={casesState} onRetry={reloadCases}>
+          {/* VIEW 0: Casos clínicos */}
+          {mainSection === "painel_caso" && (
+            <MusicTherapyCaseManagement
+              cases={cases}
+              currentCase={currentCase}
+              onSelectCase={openCase}
+              onCaseOpened={(opened) => {
+                setCases((prev) => [opened, ...prev]);
+                openCase(opened);
+              }}
+              isDark={isDark}
+            />
+          )}
 
-      {/* VIEW 1: Avaliação Clínica (8 Domínios - Fato Observado vs Interpretação) */}
-      {mainSection === "avaliacao" && (
-        <MusicTherapyAssessmentForm
-          currentCase={currentCase}
-          isDark={isDark}
-          onSaved={() => setMainSection("plano_metas")}
-        />
-      )}
+          {mainSection !== "painel_caso" && !currentCase && (
+            <div className="p-8 rounded-2xl border border-slate-800 bg-slate-900 text-slate-200 text-sm text-center space-y-3">
+              <p className="font-semibold">Nenhum prontuário aberto ainda.</p>
+              <button
+                type="button"
+                onClick={() => setMainSection("painel_caso")}
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
+              >
+                Abrir o primeiro prontuário
+              </button>
+            </div>
+          )}
 
-      {/* VIEW 2: Plano Terapêutico Singular (PTS-MT) & Metas SMART */}
-      {mainSection === "plano_metas" && (
-        <MusicTherapyPlanManagement
-          currentCase={currentCase}
-          isDark={isDark}
-        />
-      )}
+          {/* A key por caso garante que nada digitado para uma pessoa apareça no prontuário de outra. */}
+          {currentCase && (
+            <React.Fragment key={currentCase.id}>
+              {mainSection === "avaliacao" && <MusicTherapyAssessmentForm currentCase={currentCase} isDark={isDark} />}
+              {mainSection === "plano_metas" && <MusicTherapyPlanManagement currentCase={currentCase} isDark={isDark} />}
+              {mainSection === "documentos" && <MusicTherapyDocumentsView currentCase={currentCase} isDark={isDark} />}
 
-      {/* VIEW 3: Sessões Clínicas Auditáveis & Histórico Longitudinal */}
-      {(mainSection === "historico" || (mainSection as any) === "sessoes") && (
-        <MusicTherapyLongitudinalAudit
-          sessions={sessions}
-          onNewSession={() => setMainSection("nova_sessao")}
-          onDeleteSession={handleDeleteSession}
-          onResetSeed={handleResetSeed}
-          isDark={isDark}
-        />
-      )}
-
-      {/* VIEW 4: Registrar Nova Sessão Clínica Estruturada */}
-      {mainSection === "nova_sessao" && (
-        <MusicTherapySessionFlow
-          currentSessionNumber={nextSessionNumber}
-          defaultPatientName={currentCase.patient_name}
-          onSaveSession={handleSaveSession}
-          onCancel={() => setMainSection("historico")}
-          isDark={isDark}
-        />
-      )}
-
-      {/* VIEW 5: Indicadores & Curva de Desenvolvimento */}
-      {mainSection === "indicadores" && (
-        <MusicTherapyIndicatorsView
-          currentCase={currentCase}
-          sessions={sessions}
-          isDark={isDark}
-        />
-      )}
-
-      {/* VIEW 6: Relatório Clínico Longitudinal Pericial */}
-      {mainSection === "relatorios" && (
-        <MusicTherapyReportGenerator
-          currentCase={currentCase}
-          sessions={sessions}
-          isDark={isDark}
-        />
-      )}
-
-      {/* VIEW 7: Repositório de Documentos Clínicos & Guias de Convênio */}
-      {mainSection === "documentos" && (
-        <MusicTherapyDocumentsView
-          currentCase={currentCase}
-          isDark={isDark}
-        />
+              {/* Estas dependem das sessões do caso */}
+              {["historico", "nova_sessao", "indicadores", "relatorios"].includes(mainSection) && (
+                <ClinicalLoadGate state={sessionsState} onRetry={reloadSessions}>
+                  {mainSection === "historico" && (
+                    <MusicTherapyLongitudinalAudit
+                      currentCase={currentCase}
+                      sessions={sessions}
+                      onNewSession={() => startSession()}
+                      onEditDraft={startSession}
+                      onDeleteDraft={handleDeleteDraft}
+                      onAddendumSaved={(id) =>
+                        setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, status: "corrected_by_addendum" } : s)))
+                      }
+                      isDark={isDark}
+                    />
+                  )}
+                  {mainSection === "nova_sessao" && (
+                    <MusicTherapySessionFlow
+                      key={draft?.id ?? "nova"}
+                      currentCase={currentCase}
+                      draft={draft}
+                      nextSessionNumber={nextSessionNumber}
+                      onSaveSession={handleSaveSession}
+                      onCancel={() => setMainSection("historico")}
+                      isDark={isDark}
+                    />
+                  )}
+                  {mainSection === "indicadores" && (
+                    <MusicTherapyIndicatorsView currentCase={currentCase} sessions={sessions} isDark={isDark} />
+                  )}
+                  {mainSection === "relatorios" && (
+                    <MusicTherapyReportGenerator currentCase={currentCase} sessions={sessions} isDark={isDark} />
+                  )}
+                </ClinicalLoadGate>
+              )}
+            </React.Fragment>
+          )}
+        </ClinicalLoadGate>
       )}
 
       {/* VIEW 3: Biblioteca & Laboratório Sonoro (Recursos da Sala) */}
