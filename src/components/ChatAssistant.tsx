@@ -5,6 +5,8 @@ import {
   UserCheck, GraduationCap, Users, MessageSquare, 
   Clock, HeartPulse, Building2, AlertTriangle, Info
 } from "lucide-react";
+import { chatTextToPlain } from "../lib/chatText";
+import { ChatText } from "./ChatText";
 import { UserProfile, ChatMessage, FocusArea, DiagnosisStatus } from "../types";
 
 interface ChatAssistantProps {
@@ -708,14 +710,14 @@ Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento
                       </span>
                       <span className="text-[11px] text-slate-400">{turn.assistant.timestamp}</span>
                     </div>
-                    <div className={`text-sm sm:text-base leading-relaxed whitespace-pre-wrap font-sans ${
+                    <div className={`text-sm sm:text-base leading-relaxed font-sans ${
                       isDark ? "text-slate-200" : "text-slate-800"
                     }`}>
-                      {turn.assistant.content}
+                      <ChatText content={turn.assistant.content} />
                     </div>
                     <div className="flex items-center justify-end pt-1">
                       <button
-                        onClick={() => handleCopy(turn.assistant!.id, turn.assistant!.content)}
+                        onClick={() => handleCopy(turn.assistant!.id, chatTextToPlain(turn.assistant!.content))}
                         className={`text-xs transition flex items-center gap-1.5 px-2.5 py-1 rounded-lg ${
                           isDark ? "hover:bg-slate-800 text-slate-400 hover:text-slate-200" : "hover:bg-slate-200 text-slate-600 hover:text-slate-900"
                         }`}
