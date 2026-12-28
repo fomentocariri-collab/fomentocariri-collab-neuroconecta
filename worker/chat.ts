@@ -97,6 +97,8 @@ async function askAnyModel(apiKey: string, prompt: string): Promise<{ reply: str
 }
 
 export async function handleChat(request: Request, env: Env, actor: Actor): Promise<Response> {
+  // A IA é um serviço externo, e o Google não permite o uso por menores de 18 anos.
+  if (actor.status !== "adult") throw new HttpError(403, "A assistente de IA não funciona em contas de crianças e adolescentes.");
   if (env.CHAT_LIMITER && !(await env.CHAT_LIMITER.limit({ key: actor.id })).success) {
     throw new HttpError(429, "Muitas mensagens em pouco tempo. Aguarde um minuto.");
   }
@@ -108,7 +110,8 @@ export async function handleChat(request: Request, env: Env, actor: Actor): Prom
 
   let reason: AiFailure = "no_key";
   if (env.GEMINI_API_KEY) {
-    // Nome e diagnóstico não são enviados ao Gemini: só o contexto de apoio e a conversa.
+    // O app não envia nome nem diagnóstico ao Gemini: só o contexto de apoio e a conversa.
+    // As mensagens montadas no aparelho, que citam o nome, ficam fora (src/lib/chatHistory.ts).
     const history = messages
       .map((m) => `${m.role === "user" ? "Usuário" : "NeuroConecta"}: ${m.content}`)
       .join("\n\n");

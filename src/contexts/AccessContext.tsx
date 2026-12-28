@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { accessRole, canAccess, homeModule, type AccessRole, type ModuleOverrides } from "../lib/access";
+import { accessRole, canAccess, DEPENDENT_OVERRIDES, homeModule, type AccessRole, type ModuleOverrides } from "../lib/access";
 import { supabase } from "../lib/supabase";
+import { useAccount } from "./AccountContext";
 import { useCurrentUser } from "./AuthContext";
 
 interface AccessContextType {
@@ -18,6 +19,7 @@ const AccessContext = createContext<AccessContextType | undefined>(undefined);
 export const AccessProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { userProfile, isSuperAdmin, user, isOfflineMode } = useCurrentUser();
   const [overrides, setOverrides] = useState<ModuleOverrides>({});
+  const { isDependent } = useAccount();
   const role = accessRole(userProfile, isSuperAdmin);
 
   useEffect(() => {
@@ -50,19 +52,20 @@ export const AccessProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   // "Modo Cuidador", em Meu Perfil: a pessoa neurodivergente que também cuida de alguém.
-  const alsoCaregiver = role === "pcd" && !!userProfile.caregiverMode;
+  const alsoCaregiver = role === "pcd" && !isDependent && !!userProfile.caregiverMode;
+  const rules = useMemo(() => (isDependent ? { ...overrides, ...DEPENDENT_OVERRIDES } : overrides), [overrides, isDependent]);
 
   const value = useMemo(
     () => ({
       role,
       overrides,
       can: (id: string) =>
-        canAccess(role, id, overrides) || (alsoCaregiver && id === "cuidador" && canAccess("cuidador", id, overrides)),
-      home: homeModule(role, overrides),
+        canAccess(role, id, rules) || (alsoCaregiver && id === "cuidador" && canAccess("cuidador", id, rules)),
+      home: homeModule(role, rules),
       setModule,
       resetModules,
     }),
-    [role, alsoCaregiver, overrides, setModule, resetModules]
+    [role, alsoCaregiver, overrides, rules, setModule, resetModules]
   );
   return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 };

@@ -2,7 +2,10 @@ import { createClient } from "@supabase/supabase-js";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 
-/** Identidade verificada. `email` só existe quando o Supabase confirmou o endereço. */
+/**
+ * Identidade verificada. `email` só existe quando o Supabase confirmou o endereço. Conta de dependente
+ * não tem: o responsável digitou o e-mail e ninguém provou que é dono dele.
+ */
 export interface Actor {
   id: string;
   email?: string;
@@ -10,6 +13,8 @@ export interface Actor {
   name: string;
   /** Perfil gravado no banco, já aprovado quando depende de aprovação. Assina os registros. */
   role: string;
+  /** Situação da conta no banco. Só "adult" e "dependent" (menor autorizado pelo responsável) usam a API. */
+  status: string;
 }
 
 export type VerifyToken = (token: string) => Promise<Actor | null>;
@@ -54,17 +59,19 @@ export function supabaseVerifier(env: Env): VerifyToken {
     }
     const user = data.user;
     const meta = user.user_metadata ?? {};
-    const profile = await supabaseClient(origin, key, token)
-      .from("profiles")
-      .select("user_role")
-      .eq("id", user.id)
-      .maybeSingle();
+    const own = supabaseClient(origin, key, token);
+    const [profile, status] = await Promise.all([
+      own.from("profiles").select("user_role").eq("id", user.id).maybeSingle(),
+      own.rpc("my_account_status"),
+    ]);
     if (profile.error) throw profile.error;
+    if (status.error) throw status.error;
     return {
       id: user.id,
-      email: user.email_confirmed_at ? user.email?.toLowerCase() : undefined,
+      email: user.email_confirmed_at && !user.app_metadata?.dependent ? user.email?.toLowerCase() : undefined,
       name: String(meta.preferred_name || meta.full_name || "Usuário").slice(0, 120),
       role: profile.data?.user_role ?? "visitante",
+      status: String(status.data ?? "undeclared"),
     };
   };
 }
@@ -80,6 +87,9 @@ export async function authenticate(request: Request, verify: VerifyToken): Promi
     throw new HttpError(503, "Não foi possível verificar a sessão agora. Tente novamente.");
   }
   if (!actor) throw new HttpError(401, "Sessão inválida ou expirada. Entre novamente.");
+  if (actor.status !== "adult" && actor.status !== "dependent") {
+    throw new HttpError(403, "Esta conta ainda não está liberada. Abra o app para conferir a idade ou a autorização.");
+  }
   return actor;
 }
 

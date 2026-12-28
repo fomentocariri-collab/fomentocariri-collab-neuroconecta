@@ -97,6 +97,9 @@ export function canAccess(role: AccessRole, moduleId: string, overrides: ModuleO
   return overrides[`${role}:${moduleId}`] ?? rule.roles.includes(role);
 }
 
+/** Conta de criança ou adolescente: sem a IA, que é um serviço externo e não aceita menores de 18. */
+export const DEPENDENT_OVERRIDES: ModuleOverrides = { "pcd:chat": false, "pcd:cuidador": false };
+
 /** Primeira tela de cada perfil; se estiver desligada, a primeira liberada. */
 export function homeModule(role: AccessRole, overrides: ModuleOverrides = {}): string {
   const preferred = role === "visitante" ? "momento" : role === "admin" ? "acessos" : role === "cuidador_educador" ? "educacao" : "chat";

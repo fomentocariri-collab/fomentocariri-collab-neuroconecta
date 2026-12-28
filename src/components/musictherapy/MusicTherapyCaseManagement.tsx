@@ -25,6 +25,9 @@ import { musicotherapyService } from "../../services/musicotherapyService";
 import { notifyNotSaved } from "../../utils/saveNotice";
 import { useCurrentUser } from "../../contexts/AuthContext";
 import { localDate } from "../../data/musicTherapyData";
+import { isAdult } from "../../lib/age";
+import { consentService, type AuthorizedPerson } from "../../services/consentService";
+import { GuardianAuthorization } from "./GuardianAuthorization";
 
 const ORIGIN_LABELS: Record<MusicotherapyIndication["origin"], string> = {
   neuropediatria: "Neuropediatria",
@@ -61,6 +64,8 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
   const [showQualificationModal, setShowQualificationModal] = useState(false);
 
   // Form states - Case
+  const [isMinor, setIsMinor] = useState(false);
+  const [authorized, setAuthorized] = useState<AuthorizedPerson | null>(null);
   const [patientName, setPatientName] = useState("");
   const [patientBirthDate, setPatientBirthDate] = useState("");
   const [patientPronouns, setPatientPronouns] = useState("");
@@ -145,20 +150,25 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
 
   const handleCreateCase = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!patientName.trim()) return;
+    if (isMinor ? !authorized : !patientName.trim()) return;
+    // Nem o nome sai do aparelho: os dados de um menor entram pelas mãos do responsável.
+    if (!isMinor && isAdult(patientBirthDate) === false) return setIsMinor(true);
     return save("Prontuário de musicoterapia", async () => {
-      const opened = await musicotherapyService.openCase({
-        patientName: patientName.trim(),
-        birthDate: patientBirthDate,
+      const details = {
         pronouns: patientPronouns.trim(),
         ciptea: patientCiptea.trim(),
         diagnosisStatus: patientDiagnosis,
         professionalName: professionalName.trim(),
         professionalRegister: professionalRegister.trim(),
         startDate: localDate(),
-      });
+      };
+      const opened = isMinor
+        ? await consentService.openAuthorizedCase({ personId: authorized!.id, ...details })
+        : await musicotherapyService.openCase({ patientName: patientName.trim(), birthDate: patientBirthDate, ...details });
       onCaseOpened(opened);
       setShowNewCaseModal(false);
+      setIsMinor(false);
+      setAuthorized(null);
       setPatientName("");
       setPatientBirthDate("");
       setPatientPronouns("");
@@ -334,7 +344,7 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
       {/* Modal: Novo Prontuário */}
       {showNewCaseModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 text-slate-100 shadow-2xl">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-6 space-y-4 text-slate-100 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="text-base font-bold flex items-center gap-2 text-teal-400">
                 <FolderPlus className="w-5 h-5" /> Abrir Prontuário de Musicoterapia
@@ -343,6 +353,23 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
             </div>
 
             <form onSubmit={handleCreateCase} className="space-y-3 text-xs">
+              <fieldset className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                <legend className="font-semibold text-slate-300 mb-1.5">Quem será acompanhado?</legend>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="patient-age" checked={!isMinor} onChange={() => setIsMinor(false)} /> Pessoa adulta
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="patient-age" checked={isMinor} onChange={() => setIsMinor(true)} /> Menor de 18 anos
+                </label>
+              </fieldset>
+              {isMinor ? (
+                <GuardianAuthorization
+                  professionalName={professionalName}
+                  professionalRegister={professionalRegister}
+                  selected={authorized}
+                  onSelect={setAuthorized}
+                />
+              ) : (
               <div>
                 <label className="block font-semibold text-slate-300 mb-1">Nome Completo da Pessoa Acompanhada *</label>
                 <input
@@ -354,17 +381,19 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 focus:outline-none focus:border-teal-500"
                 />
               </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Data de Nascimento</label>
+                {!isMinor && <div>
+                  <label className="block font-semibold text-slate-300 mb-1">Data de Nascimento *</label>
                   <input
                     type="date"
+                    required
                     value={patientBirthDate}
                     onChange={(e) => setPatientBirthDate(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 focus:outline-none focus:border-teal-500"
                   />
-                </div>
+                </div>}
                 <div>
                   <label className="block font-semibold text-slate-300 mb-1">Pronomes de Preferência</label>
                   <input
@@ -431,8 +460,8 @@ export const MusicTherapyCaseManagement: React.FC<MusicTherapyCaseManagementProp
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
-                  className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-md"
+                  disabled={saving || (isMinor && !authorized)}
+                  className="px-5 py-2 bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white font-bold rounded-xl shadow-md"
                 >
                   Criar Prontuário
                 </button>

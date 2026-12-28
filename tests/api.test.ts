@@ -3,13 +3,17 @@ import { beforeEach, mock, test } from "node:test";
 import type { Actor } from "../worker/auth";
 import type { Env } from "../worker/env";
 import { handleRequest, type Dependencies } from "../worker/index";
+import type { DependentAccounts } from "../worker/dependents";
 import { DuplicateError, subjectKey, type AuditEvent, type RecordStore } from "../worker/records";
 
-const actor = (id: string, role = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, role });
+const actor = (id: string, role = "pcd"): Actor => ({ id, email: `${id}@x.com`, name: id, role, status: "adult" });
 const people: Record<string, Actor> = {
   ana: actor("ana"),
   escola: actor("escola", "cuidador_educador"),
   intruso: actor("intruso", "cuidador_educador"),
+  filho: { ...actor("filho"), email: undefined, status: "dependent" },
+  semidade: { ...actor("semidade"), status: "undeclared" },
+  pausado: { ...actor("pausado"), status: "dependent_paused" },
 };
 
 let rows: { kind: string; id: string; subjectId: string; data: any }[] = [];
@@ -47,7 +51,21 @@ const memory: RecordStore = {
   },
 };
 
+let logins: Record<string, string> = {};
+let registerFails = false;
+const accounts: DependentAccounts = {
+  check: async () => {},
+  createLogin: async (email, password) => (email === "usado@x.com" ? null : ((logins["novo"] = password), "novo")),
+  register: async () => {
+    if (registerFails) throw new Error("banco fora");
+  },
+  deleteLogin: async (id) => void delete logins[id],
+  isMine: async (guardian) => guardian === "ana",
+  setPassword: async (id, password) => void (logins[id] = password),
+};
+
 const deps: Dependencies = {
+  dependents: () => accounts,
   records: () => memory,
   verifier: () => async (t) => {
     if (t === "fora-do-ar") throw new Error("rede");
@@ -257,4 +275,41 @@ test("página de callback só envia o código para a própria origem", async () 
   const html = await res.text();
   assert.match(html, /postMessage\(\{[^}]+\}, location\.origin\)/);
   assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+});
+
+const newChild = { name: "Filho", email: "Filho@x.com", birthDate: "2016-03-01", password: "senha12345", relationship: "mae", termVersion: "1.0", declared: true };
+
+test("conta sem idade declarada ou pausada não usa a API", async () => {
+  for (const who of ["semidade", "pausado"]) assert.equal((await call(who, "GET", "/api/diary/entries")).status, 403);
+});
+
+test("dependente: usa o próprio diário, sem IA, sem compartilhar e sem criar contas", async () => {
+  assert.equal((await call("filho", "POST", "/api/diary/entries", { date: "x", notes: "x" })).status, 201);
+  assert.equal(rows[0].subjectId, "filho");
+  assert.equal((await call("filho", "POST", "/api/share-grants", grantTo("escola@x.com", "diario_pessoal"))).status, 403);
+  assert.equal((await call("filho", "POST", "/api/dependents", newChild)).status, 403);
+  const fetched = mock.method(globalThis, "fetch", async () => new Response("{}"));
+  const chat = await call("filho", "POST", "/api/chat", { messages: [{ role: "user", content: "oi" }] }, {}, { GEMINI_API_KEY: "k" });
+  assert.equal(chat.status, 403);
+  assert.equal(fetched.mock.callCount(), 0);
+  fetched.mock.restore();
+});
+
+test("criar dependente exige declaração, e sem consentimento registrado o login é desfeito", async () => {
+  logins = {};
+  assert.equal((await call("ana", "POST", "/api/dependents", { ...newChild, declared: false })).status, 400);
+  assert.equal((await call("ana", "POST", "/api/dependents", { ...newChild, password: "curta1" })).status, 400);
+  assert.equal((await call("ana", "POST", "/api/dependents", { ...newChild, email: "usado@x.com" })).status, 409);
+  assert.deepEqual(logins, {});
+  registerFails = true;
+  assert.equal((await call("ana", "POST", "/api/dependents", newChild)).status, 500);
+  assert.deepEqual(logins, {});
+  registerFails = false;
+  assert.equal((await call("ana", "POST", "/api/dependents", newChild)).status, 201);
+});
+
+test("só o responsável troca a senha do dependente", async () => {
+  const path = "/api/dependents/00000000-0000-0000-0000-000000000001/password";
+  assert.equal((await call("intruso", "POST", path, { password: "outra12345" })).status, 404);
+  assert.equal((await call("ana", "POST", path, { password: "outra12345" })).status, 200);
 });

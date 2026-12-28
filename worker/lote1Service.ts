@@ -89,6 +89,9 @@ export const ShareGrantsService = {
   },
 
   async create(ctx: Context, body: z.output<typeof schema.shareGrantBody>): Promise<ShareGrant> {
+    if (ctx.actor.status === "dependent") {
+      throw new ForbiddenError("Contas de crianças e adolescentes não compartilham registros.");
+    }
     const subjectId = ctx.actor.email ?? ctx.actor.id;
     const grant: ShareGrant = {
       ...body,

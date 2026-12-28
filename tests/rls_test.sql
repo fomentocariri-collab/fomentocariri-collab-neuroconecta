@@ -18,6 +18,18 @@ INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
   (:mal, 'mal@x.com', '{"user_role":"superadmin","is_super_admin":true}'),
   (:adm, 'adm@x.com', '{}');
 SELECT pg_temp.eq((SELECT user_role || is_super_admin FROM profiles WHERE id = :mal), 'visitantefalse', 'cadastro como superadmin');
+SET ROLE authenticated;
+SELECT pg_temp.login(:ana);
+SELECT pg_temp.denied($$INSERT INTO mood_logs (id, owner_user_id, date, time, mood_score, energy_score)
+  VALUES ('m0', '00000000-0000-0000-0000-00000000000a', 'x', 'x', 3, 3)$$, 'gravar antes de declarar a idade');
+UPDATE profiles SET preferred_name = 'X' WHERE id = :ana;
+SELECT pg_temp.eq((SELECT preferred_name FROM profiles), 'ana', 'mudar o perfil antes de declarar a idade');
+SELECT pg_temp.eq(my_account_status(), 'undeclared', 'conta nova sem idade');
+SELECT pg_temp.eq(declare_birth_date('1990-05-01'), 'adult', 'declarar maioridade');
+SELECT pg_temp.eq(declare_birth_date('2015-05-01'), 'adult', 'declaração não se refaz');
+SELECT pg_temp.login(:mal); SELECT declare_birth_date('1990-05-01');
+SELECT pg_temp.login(:adm); SELECT declare_birth_date('1990-05-01');
+RESET ROLE;
 
 SET ROLE authenticated;
 SELECT pg_temp.login(:mal);
@@ -49,7 +61,7 @@ SELECT to_regclass('public.assisted_people') IS NOT NULL AS has_people \gset
 \set p '''00000000-0000-0000-0000-0000000000f1'''
 SET ROLE authenticated;
 SELECT pg_temp.login(:ana);
-INSERT INTO assisted_people (id, created_by, full_name) VALUES (:p, :ana, 'Paciente');
+INSERT INTO assisted_people (id, created_by, full_name, birth_date) VALUES (:p, :ana, 'Paciente', '1990-01-01');
 SELECT pg_temp.denied($$INSERT INTO psychology_processes (id, professional_user_id, patient_user_id) VALUES
   ('psi', '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000f1')$$, 'prontuário criado sem ser psicólogo');
 SELECT pg_temp.login(:adm);
@@ -113,6 +125,7 @@ INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
   (:psi, 'psi@x.com', '{"user_role":"psicologo","professional_role_type":"psicologo","professional_register_number":"CRP 1"}'),
   (:ger, 'ger@x.com', '{"user_role":"admin"}'),
   (:goo, 'goo@x.com', '{"full_name":"Google"}');
+INSERT INTO nc_private.account_ages (user_id, band) VALUES (:psi, 'adult'), (:ger, 'adult'), (:goo, 'adult');
 SELECT pg_temp.eq((SELECT user_role || requested_role FROM profiles WHERE id = :psi), 'visitantepsicologo', 'psicólogo espera aprovação');
 SELECT pg_temp.eq((SELECT user_role || coalesce(requested_role, '-') FROM profiles WHERE id = :ger), 'visitante-', 'admin não se pede');
 SELECT pg_temp.eq((SELECT user_role || coalesce(requested_role, '-') FROM profiles WHERE id = :goo), 'visitante-', 'Google entra sem perfil');
@@ -168,11 +181,12 @@ SELECT to_regclass('public.musicotherapy_assessments') IS NOT NULL AS has_mt \gs
 \if :has_mt
 \set psi2 '''00000000-0000-0000-0000-0000000000a4'''
 INSERT INTO auth.users (id, email) VALUES (:psi2, 'psi2@x.com');
+INSERT INTO nc_private.account_ages (user_id, band) VALUES (:psi2, 'adult');
 SET ROLE authenticated;
 SELECT pg_temp.login(:ger);
 SELECT admin_set_role(:psi2, 'profissional_apoio');
 SELECT pg_temp.login(:psi);
-SELECT id AS caso, patient_id AS pac FROM mt_open_case('Paciente', '2026-12-28', 'Terapeuta', 'R1', '2018-04-12') \gset
+SELECT id AS caso, patient_id AS pac FROM mt_open_case('Paciente', '2026-12-28', 'Terapeuta', 'R1', '1988-04-12') \gset
 SELECT pg_temp.eq((SELECT full_name FROM assisted_people WHERE id = :'pac'), 'Paciente', 'abrir caso cadastra a pessoa');
 SELECT pg_temp.denied($$INSERT INTO musicotherapy_cases (patient_id, patient_name, professional_id, professional_name, start_date) VALUES
   ('00000000-0000-0000-0000-0000000000f1','P','00000000-0000-0000-0000-0000000000a1','X','x')$$, 'abrir caso de pessoa cadastrada por outro');
@@ -224,17 +238,17 @@ SELECT pg_temp.denied($$INSERT INTO musicotherapy_sessions (case_id, patient_id,
 SELECT pg_temp.denied($$INSERT INTO storage.objects (bucket_id, name) VALUES ('musicotherapy-documents-private', current_setting('t.c') || '/x/a.pdf')$$, 'arquivo em caso alheio');
 SELECT pg_temp.login(:adm);
 SELECT pg_temp.eq(:mt_total, 0::bigint, 'superadmin não lê prontuário alheio');
-SELECT count(*) FROM mt_open_case('Teste', 'x', 'Adm');
+SELECT count(*) FROM mt_open_case('Teste', 'x', 'Adm', NULL, '1990-01-01');
 SELECT pg_temp.eq((SELECT count(*) FROM musicotherapy_cases), 1::bigint, 'superadmin usa os próprios casos');
 SELECT pg_temp.login(:goo);
-SELECT pg_temp.denied($$SELECT mt_open_case('P', 'x', 'X')$$, 'visitante abrir caso clínico');
+SELECT pg_temp.denied($$SELECT mt_open_case('P', 'x', 'X', NULL, '1990-01-01')$$, 'visitante abrir caso clínico');
 SELECT pg_temp.login(:ger);
 SELECT admin_set_role(:psi, 'pcd');
 SELECT pg_temp.login(:psi);
 SELECT pg_temp.eq(:mt_total, 0::bigint, 'sem a aprovação, o prontuário fecha');
 RESET ROLE;
 SET ROLE anon;
-SELECT pg_temp.denied($$SELECT mt_open_case('P', 'x', 'X')$$, 'abrir caso sem login');
+SELECT pg_temp.denied($$SELECT mt_open_case('P', 'x', 'X', NULL, '1990-01-01')$$, 'abrir caso sem login');
 SELECT pg_temp.eq((SELECT count(*) FROM storage.objects), 0::bigint, 'arquivos sem login');
 RESET ROLE;
 \endif
@@ -242,3 +256,139 @@ SET ROLE anon;
 SELECT pg_temp.eq((SELECT count(*) FROM module_access), 1::bigint, 'visitante sem login lê a lista de módulos');
 SELECT pg_temp.denied('SELECT * FROM admin_list_users()', 'listar usuários sem login');
 RESET ROLE;
+
+-- Menores: só com consentimento do responsável.
+CREATE FUNCTION pg_temp.fails(cmd TEXT, part TEXT, what TEXT) RETURNS VOID LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN EXECUTE cmd; EXCEPTION WHEN OTHERS THEN
+    IF position(part IN SQLERRM) = 0 THEN RAISE EXCEPTION 'FALHOU: % (erro inesperado: %)', what, SQLERRM; END IF;
+    RETURN;
+  END;
+  RAISE EXCEPTION 'FALHOU: % foi permitido', what;
+END $$;
+SELECT pg_temp.eq(nc_private.adult_on('2008-02-29'), '2026-03-01'::date, 'nascido em 29/02');
+SELECT pg_temp.eq(nc_private.adult_on('2010-07-15'), '2028-07-15'::date, 'dia em que faz 18');
+
+\set mae '''00000000-0000-0000-0000-0000000000d1'''
+\set filho '''00000000-0000-0000-0000-0000000000d2'''
+\set teen '''00000000-0000-0000-0000-0000000000d3'''
+\set velha '''00000000-0000-0000-0000-0000000000d4'''
+SELECT (current_date - interval '10 years')::date::text AS dez, (current_date - interval '18 years' + interval '2 days')::date::text AS quase \gset
+INSERT INTO auth.users (id, email, created_at) VALUES (:mae, 'mae@x.com', now()), (:teen, 'teen@x.com', now()), (:velha, 'velha@x.com', now() - interval '9 days');
+SET ROLE authenticated;
+SELECT pg_temp.login(:teen);
+SELECT pg_temp.eq(declare_birth_date(:'quase'), 'deleted', 'conta nova de menor é apagada');
+SELECT pg_temp.login(:velha);
+SELECT pg_temp.eq(declare_birth_date(:'quase'), 'blocked_minor', 'conta antiga de menor é bloqueada');
+SELECT pg_temp.eq(declare_birth_date('1990-01-01'), 'blocked_minor', 'bloqueio não se desfaz mudando a data');
+SELECT pg_temp.denied($$INSERT INTO mood_logs (id, owner_user_id, date, time, mood_score, energy_score)
+  VALUES ('m9', auth.uid(), 'x', 'x', 3, 3)$$, 'menor bloqueado gravar');
+SELECT pg_temp.login(:mae);
+SELECT declare_birth_date('1985-01-01');
+SELECT pg_temp.denied($$SELECT register_dependent(auth.uid(), auth.uid(), 'x', '2016-01-01', 'mae', 'minuta-1')$$, 'cadastrar dependente direto pelo navegador');
+SELECT pg_temp.eq((SELECT approved OR usable FROM current_consent_term('conta')), false, 'minuta não vale para o público');
+RESET ROLE;
+SELECT pg_temp.eq((SELECT count(*) FROM auth.users WHERE id = :teen) + (SELECT count(*) FROM profiles WHERE id = :teen), 0::bigint, 'nada fica da conta apagada');
+
+INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES (:filho, 'filho@x.com', '{"preferred_name":"Filho","user_role":"pcd"}');
+SELECT set_config('t.dez', :'dez', false);
+SET ROLE service_role;
+SELECT pg_temp.fails($$SELECT register_dependent('00000000-0000-0000-0000-0000000000d1','00000000-0000-0000-0000-0000000000d2','Filho',current_setting('t.dez')::date,'mae','minuta-1')$$, 'em revisão', 'termo não aprovado');
+RESET ROLE;
+SELECT pg_temp.fails($$UPDATE consent_terms SET body = 'x'$$, 'não muda', 'trocar o texto do termo');
+INSERT INTO consent_terms (kind, version, body, approved_at) VALUES ('conta', '1.0', 'final', now()), ('atendimento', '1.0', 'final', now());
+SET ROLE service_role;
+SELECT pg_temp.fails($$SELECT register_dependent('00000000-0000-0000-0000-0000000000d1','00000000-0000-0000-0000-0000000000d2','Filho',current_setting('t.dez')::date,'mae','minuta-1')$$, 'O termo mudou', 'versão antiga do termo');
+SELECT pg_temp.fails($$SELECT register_dependent('00000000-0000-0000-0000-0000000000d1','00000000-0000-0000-0000-0000000000d2','Filho','1990-01-01','mae','1.0')$$, '18 anos ou mais', 'dependente adulto');
+SELECT pg_temp.fails($$SELECT register_dependent('00000000-0000-0000-0000-0000000000d4','00000000-0000-0000-0000-0000000000d2','Filho',current_setting('t.dez')::date,'mae','1.0')$$, 'pessoa adulta', 'responsável menor');
+SELECT register_dependent(:mae, :filho, 'Filho', :'dez', 'mae', '1.0');
+SELECT pg_temp.eq(is_my_dependent(:goo, :filho), false, 'dependente de outra pessoa');
+INSERT INTO server_records (kind, id, subject_id, data) VALUES ('diary_entry', 'd1', :filho, '{}');
+RESET ROLE;
+
+SET ROLE authenticated;
+SELECT pg_temp.login(:filho);
+SELECT pg_temp.eq(my_account_status(), 'dependent', 'conta de dependente aberta');
+INSERT INTO mood_logs (id, owner_user_id, date, time, mood_score, energy_score) VALUES ('mf', :filho, 'x', 'x', 3, 3);
+UPDATE profiles SET user_role = 'psicologo', birth_date = '1990-01-01', preferred_name = 'Fi' WHERE id = :filho;
+SELECT pg_temp.eq((SELECT user_role || coalesce(requested_role, '-') || coalesce(birth_date, '-') || preferred_name FROM profiles), 'pcd--Fi', 'dependente não troca de perfil');
+SELECT pg_temp.eq(declare_birth_date('1990-01-01'), 'dependent', 'dependente não vira adulto declarando data');
+SELECT pg_temp.denied('SELECT * FROM my_dependents()', 'dependente como responsável');
+SELECT pg_temp.login(:goo);
+SELECT pg_temp.denied($$SELECT pause_dependent('00000000-0000-0000-0000-0000000000d2', true)$$, 'pausar dependente alheio');
+SELECT pg_temp.denied($$SELECT revoke_dependent('00000000-0000-0000-0000-0000000000d2')$$, 'apagar dependente alheio');
+SELECT pg_temp.login(:mae);
+SELECT pg_temp.eq((SELECT name || band || records FROM my_dependents()), 'Filhochild2', 'responsável acompanha');
+SELECT pg_temp.eq((SELECT count(*) FROM mood_logs), 0::bigint, 'responsável não lê o diário');
+SELECT pause_dependent(:filho, true);
+SELECT pg_temp.login(:filho);
+SELECT pg_temp.eq((SELECT count(*) FROM mood_logs), 0::bigint, 'conta pausada fecha');
+SELECT pg_temp.eq(my_account_status(), 'dependent_paused', 'conta pausada');
+SELECT pg_temp.login(:adm);
+SELECT pg_temp.eq((SELECT count(*) FROM admin_list_users() WHERE email = 'filho@x.com'), 0::bigint, 'administrador não vê menores');
+RESET ROLE;
+
+-- Aos 18, a pessoa assume a conta.
+UPDATE nc_private.dependents SET adult_on = current_date - 1, paused_at = NULL WHERE user_id = :filho;
+SET ROLE authenticated;
+SELECT pg_temp.login(:mae);
+SELECT pg_temp.eq((SELECT count(*) FROM my_dependents()), 0::bigint, 'responsável perde o acesso aos 18');
+SELECT pg_temp.login(:filho);
+SELECT pg_temp.eq(my_account_status(), 'now_adult', 'fez 18');
+RESET ROLE;
+UPDATE nc_private.dependents SET adult_on = current_date + 999 WHERE user_id = :filho;
+SET ROLE authenticated;
+SELECT pg_temp.login(:mae);
+SELECT revoke_dependent(:filho);
+RESET ROLE;
+SELECT pg_temp.eq((SELECT count(*) FROM auth.users WHERE id = :filho) + (SELECT count(*) FROM mood_logs WHERE id = 'mf')
+  + (SELECT count(*) FROM server_records WHERE subject_id = :filho) + (SELECT count(*) FROM audit_events WHERE actor_user_id = :filho), 0::bigint, 'retirar a autorização apaga tudo');
+SELECT pg_temp.eq((SELECT count(*) FROM nc_private.consents WHERE dependent_id = :filho AND revoked_at IS NOT NULL), 1::bigint, 'fica o comprovante');
+SET ROLE anon;
+SELECT pg_temp.denied('SELECT my_account_status()', 'situação da conta sem login');
+SELECT pg_temp.denied($$SELECT declare_birth_date('1990-01-01')$$, 'declarar idade sem login');
+RESET ROLE;
+
+\if :has_mt
+-- Atendimento de menor.
+SET ROLE authenticated;
+SELECT pg_temp.login(:psi2);
+SELECT pg_temp.fails($$SELECT mt_open_case('Criança', 'x', 'T', NULL, current_setting('t.dez')::date)$$, 'autorização do responsável', 'prontuário de menor sem autorização');
+SELECT pg_temp.fails($$SELECT mt_open_case('Criança', 'x', 'T')$$, 'data de nascimento válida', 'prontuário sem data de nascimento');
+SELECT pg_temp.fails($$INSERT INTO assisted_people (created_by, full_name, birth_date) VALUES (auth.uid(), 'C', current_setting('t.dez')::date)$$, 'autorização do responsável', 'cadastro direto de menor');
+SELECT code FROM create_care_invite('Terapeuta Dois', 'R2') \gset
+SELECT set_config('t.code', lower(:'code'), false);
+SELECT pg_temp.fails($$SELECT accept_care_invite(current_setting('t.code'), 'C', current_setting('t.dez')::date, 'mae', '1.0', true)$$, 'próprio atendimento', 'profissional autorizar a si mesmo');
+SELECT pg_temp.login(:goo);
+SELECT pg_temp.denied($$SELECT create_care_invite('X')$$, 'visitante gerar código');
+SELECT pg_temp.login(:mae);
+SELECT pg_temp.eq((SELECT professional_name FROM read_care_invite(:'code')), 'Terapeuta Dois', 'responsável vê quem pede');
+SELECT pg_temp.fails($$SELECT accept_care_invite(current_setting('t.code'), 'C', current_setting('t.dez')::date, 'mae', '1.0', false)$$, 'responsável legal', 'autorizar sem declarar');
+SELECT accept_care_invite(:'code', 'Criança', :'dez', 'mae', '1.0', true);
+SELECT pg_temp.fails($$SELECT accept_care_invite(current_setting('t.code'), 'C', current_setting('t.dez')::date, 'mae', '1.0', true)$$, 'não encontrado', 'código usado duas vezes');
+SELECT pg_temp.eq((SELECT person_name FROM my_care_consents()), 'Criança', 'responsável vê a autorização');
+SELECT pg_temp.login(:psi2);
+SELECT id AS pessoa FROM my_authorized_people() \gset
+SELECT id AS caso FROM mt_open_authorized_case(:'pessoa', 'x', 'Terapeuta Dois') \gset
+SELECT set_config('t.c', :'caso', false), set_config('t.p', :'pessoa', false);
+SELECT pg_temp.eq((SELECT count(*) FROM my_authorized_people()), 0::bigint, 'autorização já usada sai da lista');
+INSERT INTO musicotherapy_sessions (case_id, patient_id, patient_name, professional_id, professional_name, date) VALUES (:'caso', :'pessoa', 'x', :psi2, 'x', 'x');
+INSERT INTO storage.objects (bucket_id, name) VALUES ('musicotherapy-documents-private', :'caso' || '/d/a.pdf');
+SELECT pg_temp.fails($$UPDATE assisted_people SET birth_date = '1990-01-01' WHERE id = current_setting('t.p')::uuid$$, 'não pode ser alterada', 'trocar a idade informada pelo responsável');
+SELECT pg_temp.login(:goo);
+SELECT pg_temp.denied($$SELECT revoke_care_consent(id) FROM (SELECT gen_random_uuid() AS id) x$$, 'retirar autorização alheia');
+SELECT pg_temp.login(:mae);
+SELECT revoke_care_consent(id) FROM my_care_consents();
+SELECT pg_temp.login(:psi2);
+SELECT pg_temp.denied($$INSERT INTO musicotherapy_sessions (case_id, patient_id, patient_name, professional_id, professional_name, date)
+  VALUES (current_setting('t.c')::uuid, current_setting('t.p')::uuid, 'x', auth.uid(), 'x', 'x')$$, 'sessão depois de retirada a autorização');
+SELECT pg_temp.denied($$INSERT INTO storage.objects (bucket_id, name) VALUES ('musicotherapy-documents-private', current_setting('t.c') || '/d/b.pdf')$$, 'arquivo depois de retirada a autorização');
+SELECT pg_temp.eq((SELECT count(*) FROM musicotherapy_sessions), 1::bigint, 'o que já existia continua legível ao profissional');
+-- Autorização retirada antes de qualquer registro: o cadastro sai.
+SELECT code FROM create_care_invite('Terapeuta Dois') \gset
+SELECT pg_temp.login(:mae);
+SELECT accept_care_invite(:'code', 'Outra', :'dez', 'pai', '1.0', true);
+SELECT revoke_care_consent(id) FROM my_care_consents() WHERE person_name = 'Outra';
+RESET ROLE;
+SELECT pg_temp.eq((SELECT count(*) FROM assisted_people WHERE full_name = 'Outra'), 0::bigint, 'cadastro sem registro sai junto');
+\endif

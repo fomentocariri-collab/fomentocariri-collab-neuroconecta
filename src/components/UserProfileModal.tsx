@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { User, X, Plus, Trash2, Save, Shield, Users, Bell, Sparkles, Download, Upload, Database, Calendar } from "lucide-react";
+import { User, X, Plus, Trash2, Save, Shield, Users, Bell, Sparkles, Download, Upload, Database } from "lucide-react";
 import { APPROVAL_ROLES, normalizeRole, professionalTypeFor, ROLE_INFO, type AccessRole } from "../lib/access";
-import { UserProfile, DiagnosisStatus, FocusArea, SupportLevel, getAgeCategory, calculateAge } from "../types";
+import { useAccount } from "../contexts/AccountContext";
+import { UserProfile, DiagnosisStatus, FocusArea, SupportLevel } from "../types";
 
 interface UserProfileModalProps {
   isOpen: boolean;
@@ -21,12 +22,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   userProfile,
   onSaveProfile,
 }) => {
+  const { isDependent } = useAccount();
   const [name, setName] = useState(userProfile.preferredName);
   const [pronouns, setPronouns] = useState(userProfile.pronouns);
-  const [birthDate, setBirthDate] = useState(userProfile.birthDate || "2000-01-01");
   const [role, setRole] = useState<AccessRole>(userProfile.isSuperAdmin ? "superadmin" : normalizeRole(userProfile.requestedRole || userProfile.userRole));
   /** Quem administra não troca o próprio perfil: isso tiraria o acesso à administração. */
-  const roleIsFixed = userProfile.isSuperAdmin || userProfile.userRole === "admin";
+  const roleIsFixed = userProfile.isSuperAdmin || userProfile.userRole === "admin" || isDependent;
   const [profRegisterNum, setProfRegisterNum] = useState(userProfile.professionalRegisterNumber || "");
   const [diagnosis, setDiagnosis] = useState<DiagnosisStatus>(userProfile.diagnosisStatus);
   const [supportLevel, setSupportLevel] = useState<SupportLevel>(userProfile.supportLevel || "nao_especificado");
@@ -114,7 +115,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       ...userProfile,
       preferredName: name,
       pronouns,
-      birthDate,
       userRole: role,
       professionalRoleType: professionalTypeFor(role),
       professionalRegisterNumber: profRegisterNum.trim() || undefined,
@@ -175,24 +175,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               value={pronouns}
               onChange={(e) => setPronouns(e.target.value)}
               placeholder="Ex: ela/dela, ele/dele, elu/delu..."
-              className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 focus:outline-none focus:border-teal-500"
-            />
-          </div>
-
-          {/* Birth Date & Age Category */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-teal-400" /> Data de Nascimento
-              </label>
-              <span className="text-xs font-bold text-teal-300 bg-teal-950 px-2 py-0.5 rounded-lg border border-teal-800">
-                {getAgeCategory(birthDate)} ({calculateAge(birthDate) !== null ? `${calculateAge(birthDate)} anos` : "N/A"})
-              </span>
-            </div>
-            <input
-              type="date"
-              value={birthDate}
-              onChange={(e) => setBirthDate(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-100 focus:outline-none focus:border-teal-500"
             />
           </div>
@@ -303,23 +285,25 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
           {/* Caregiver Mode & Notifications Toggles */}
           <div className="p-4 bg-slate-950 border border-slate-800 rounded-2xl space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-teal-400" />
-                <div>
-                  <h4 className="font-semibold text-slate-100 text-xs">Modo Cuidador / Familiar / Rede de Apoio</h4>
-                  <p className="text-[11px] text-slate-400">Exibe orientações específicas para familiares acompanharem no dia a dia.</p>
+            {!isDependent && (
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-teal-400" />
+                  <div>
+                    <h4 className="font-semibold text-slate-100 text-xs">Modo Cuidador / Familiar / Rede de Apoio</h4>
+                    <p className="text-[11px] text-slate-400">Exibe orientações específicas para familiares acompanharem no dia a dia.</p>
+                  </div>
                 </div>
+                <input
+                  type="checkbox"
+                  checked={caregiverMode}
+                  onChange={(e) => setCaregiverMode(e.target.checked)}
+                  className="w-5 h-5 accent-teal-500 rounded cursor-pointer"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={caregiverMode}
-                onChange={(e) => setCaregiverMode(e.target.checked)}
-                className="w-5 h-5 accent-teal-500 rounded cursor-pointer"
-              />
-            </div>
+            )}
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+            <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 first:border-t-0 first:pt-0">
               <div className="flex items-center gap-2">
                 <Bell className="w-4 h-4 text-teal-400" />
                 <div>

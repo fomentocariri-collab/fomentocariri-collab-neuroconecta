@@ -78,6 +78,12 @@ const withoutAdmin = (profile: UserProfile): UserProfile => ({
   isSuperAdmin: false,
 });
 
+/**
+ * Identificação usada nos registros. A conta de dependente usa o id: o e-mail foi digitado pelo
+ * responsável e o servidor não o aceita como identidade. app_metadata só o servidor grava.
+ */
+const recordIdentity = (user: User) => (user.app_metadata?.dependent ? user.id : user.email);
+
 /** Conta que existe só neste aparelho, sem senha e sem acesso ao servidor. */
 const localUser = (profile: UserProfile): User => ({
   id: profile.id!,
@@ -130,7 +136,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data) {
         const loadedProfile: UserProfile = {
           id: authUser.id,
-          email: authUser.email,
+          email: recordIdentity(authUser),
           preferredName: data.preferred_name || authUser.user_metadata?.preferred_name || authUser.email?.split("@")[0] || "Usuário",
           pronouns: data.pronouns || "não informado",
           birthDate: data.birth_date,
@@ -191,7 +197,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const created: UserProfile = {
         id: authUser.id,
-        email: authUser.email,
+        email: recordIdentity(authUser),
         preferredName: initialName,
         pronouns: "não informado",
         userRole: initialRole,
@@ -220,7 +226,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return {
         id: authUser.id,
-        email: authUser.email,
+        email: recordIdentity(authUser),
         preferredName: authUser.email?.split("@")[0] || "Usuário",
         pronouns: "não informado",
         diagnosisStatus: "nao_informado",
@@ -672,7 +678,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...userProfile,
       ...partial,
       id: user.id,
-      email: user.email,
+      email: recordIdentity(user),
       // Perfil novo só vale depois que o servidor responder: ele pode virar um pedido de aprovação.
       userRole: isOfflineMode ? unverifiedRole(partial.userRole ?? userProfile.userRole) : userProfile.userRole,
       requestedRole: userProfile.requestedRole,
@@ -689,7 +695,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         id: user.id,
         preferred_name: updated.preferredName,
         pronouns: updated.pronouns,
-        birth_date: updated.birthDate,
         user_role: partial.userRole ?? userProfile.userRole,
         professional_role_type: updated.professionalRoleType,
         professional_register_number: updated.professionalRegisterNumber,

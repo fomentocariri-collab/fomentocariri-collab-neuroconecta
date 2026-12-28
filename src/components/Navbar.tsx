@@ -25,6 +25,7 @@ import {
 import { UserProfile } from "../types";
 import { useCurrentUser } from "../contexts/AuthContext";
 import { useAccess } from "../contexts/AccessContext";
+import { useAccount } from "../contexts/AccountContext";
 import { ROLE_INFO } from "../lib/access";
 import { useFocusTimer } from "../hooks/useFocusTimer";
 import { ASSISTANT_LABEL } from "../lib/assistant";
@@ -61,6 +62,7 @@ interface NavbarProps {
   toggleLowStimMode: () => void;
   onOpenShareManager?: () => void;
   onOpenFunctionalPlan?: () => void;
+  onOpenDependents?: () => void;
   isSidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   onToggleMobileMenu: () => void;
@@ -99,6 +101,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   toggleLowStimMode,
   onOpenShareManager,
   onOpenFunctionalPlan,
+  onOpenDependents,
   isSidebarCollapsed,
   onToggleSidebar,
   onToggleMobileMenu,
@@ -107,6 +110,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const { user, isAuthenticated, isOfflineMode, signOut } = useCurrentUser();
+  const { isDependent } = useAccount();
   const isSynced = isAuthenticated && !isOfflineMode;
   const { timerState, formatTime } = useFocusTimer();
 
@@ -323,7 +327,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
 
               {/* Action 3: Share Grants & Privacy */}
-              {onOpenShareManager && (
+              {onOpenShareManager && !isDependent && (
                 <button
                   onClick={() => {
                     setIsUserMenuOpen(false);
@@ -333,6 +337,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                 >
                   <Share2 className="w-4 h-4 text-emerald-400" />
                   <span>Privacidade & Compartilhamento</span>
+                </button>
+              )}
+
+              {onOpenDependents && isSynced && !isDependent && (
+                <button
+                  onClick={() => {
+                    setIsUserMenuOpen(false);
+                    onOpenDependents();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                >
+                  <ShieldCheck className="w-4 h-4 text-amber-400" />
+                  <span>Crianças e adolescentes</span>
                 </button>
               )}
 

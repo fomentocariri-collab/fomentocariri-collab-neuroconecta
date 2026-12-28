@@ -12,6 +12,8 @@
    6. `supabase/migrations/20261228170000_permissoes_api.sql`
    7. `supabase/migrations/20261228190000_perfis_de_acesso.sql` (rode antes de publicar a versão do app que a usa)
    8. `supabase/migrations/20261228210000_musicoterapia.sql` (idem)
+   9. `supabase/migrations/20261228230000_consentimento_menores.sql`. Sempre o último: se rodar de novo qualquer um dos anteriores,
+      rode este outra vez. Publique o app logo depois, porque as contas ficam fechadas até a pessoa informar a data de nascimento.
 3. Em **Settings > API Keys**, separe a chave pública (publishable) e a secreta (secret).
 
 ## 2. Configuração pública
@@ -42,7 +44,13 @@ No Supabase, em **Authentication > URL Configuration**, coloque o endereço do s
 O endereço da Vercel só redireciona para o site (`vercel.json`): lá não existe a API nem o retorno do login.
 Se o endereço do site mudar, atualize também o `vercel.json`.
 
-## 5. Conferir
+## 5. Consentimento para menores de 18 anos
+
+O SQL cadastra os dois termos como minuta (`conta` e `atendimento`). Enquanto forem minutas, só o superadmin consegue testar
+o cadastro de menores, com pessoas fictícias. Depois da revisão jurídica, cadastre em `public.consent_terms` uma versão nova
+de cada termo, com `approved_at = now()`. O texto de uma versão não pode ser alterado: para mudar, cadastre outra.
+
+## 6. Conferir
 
 - `https://ENDERECO-DO-SITE/api/health` responde `"ok":true`, `"databaseKey":true` e `"aiKey":true`.
 - Entre com uma conta de teste, salve um registro no diário e recarregue a página.

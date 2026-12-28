@@ -1,8 +1,9 @@
 import { authenticate, supabaseOrigin, supabaseVerifier, type VerifyToken } from "./auth";
 import { authCallbackPage } from "./authCallback";
 import { handleChat } from "./chat";
+import { handleDependents, supabaseDependents, type DependentAccounts } from "./dependents";
 import type { Env } from "./env";
-import { HttpError, json } from "./http";
+import { ForbiddenError, HttpError, json } from "./http";
 import { handleLote1 } from "./lote1Routes";
 import { supabaseRecords, type RecordStore } from "./records";
 
@@ -10,9 +11,10 @@ import { supabaseRecords, type RecordStore } from "./records";
 export interface Dependencies {
   verifier(env: Env): VerifyToken;
   records(env: Env): RecordStore;
+  dependents(env: Env): DependentAccounts;
 }
 
-const production: Dependencies = { verifier: supabaseVerifier, records: supabaseRecords };
+const production: Dependencies = { verifier: supabaseVerifier, records: supabaseRecords, dependents: supabaseDependents };
 
 /** Diagnóstico do provedor Google. Consulta só o projeto configurado no servidor. */
 async function checkGoogleProvider(request: Request, env: Env): Promise<Response> {
@@ -55,7 +57,10 @@ async function route(request: Request, env: Env, deps: Dependencies): Promise<Re
   if (pathname.startsWith("/api/")) {
     const actor = await authenticate(request, deps.verifier(env));
     if (at("POST", "/api/chat")) return handleChat(request, env, actor);
-    const response = await handleLote1(request, env, actor, deps.records);
+    if (pathname.startsWith("/api/dependents") && actor.status !== "adult") throw new ForbiddenError();
+    const response =
+      (await handleDependents(request, actor, () => deps.dependents(env))) ??
+      (await handleLote1(request, env, actor, deps.records));
     return response ?? json({ error: "Rota não encontrada." }, 404);
   }
   return env.ASSETS ? env.ASSETS.fetch(request) : new Response("Não encontrado.", { status: 404 });

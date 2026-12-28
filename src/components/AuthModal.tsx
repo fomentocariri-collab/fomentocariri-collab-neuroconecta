@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from "react";
 import { LogIn, UserPlus, ShieldCheck, Lock, Mail, User, CheckCircle2, AlertCircle, Sparkles, Key, LogOut, X, Calendar, ExternalLink, Info, ArrowRight, HelpCircle, Database, Settings, RotateCcw, ChevronDown, ChevronUp, Check } from "lucide-react";
-import { UserProfile, UserRole, ProfessionalRoleType, getAgeCategory, calculateAge } from "../types";
+import { UserProfile, UserRole, ProfessionalRoleType } from "../types";
 import { APPROVAL_ROLES, normalizeRole, professionalTypeFor, ROLE_INFO, type AccessRole } from "../lib/access";
 import { useCurrentUser } from "../contexts/AuthContext";
+import { isAdult, MINOR_NOTICE } from "../lib/age";
+import { rememberBirthDate } from "../services/consentService";
 import { canSwitchProject, getSupabaseConfig, getSupabaseProjectRef, saveSupabaseConfig, resetSupabaseConfig } from "../lib/supabase";
 import neuroconectaLogo from "../assets/logo";
 
@@ -32,7 +34,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [name, setName] = useState("");
-  const [birthDate, setBirthDate] = useState("2000-01-01");
+  const [birthDate, setBirthDate] = useState("");
   const [userRole, setUserRole] = useState<UserRole>("pcd");
   const [professionalRoleType, setProfessionalRoleType] = useState<ProfessionalRoleType | undefined>(undefined);
   const [professionalRegisterNumber, setProfessionalRegisterNumber] = useState("");
@@ -165,6 +167,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMessage("A confirmação de senha não confere com a senha digitada.");
       return;
     }
+    const adult = isAdult(birthDate);
+    if (adult === null) {
+      setErrorMessage("Informe uma data de nascimento válida.");
+      return;
+    }
+    if (!adult) {
+      setErrorMessage(`${MINOR_NOTICE} Nada do que você digitou foi enviado.`);
+      return;
+    }
     if (!lgpdConsent) {
       setErrorMessage("Para sua segurança (LGPD), você precisa concordar com o isolamento dos seus dados.");
       return;
@@ -173,6 +184,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setLoading(true);
 
     try {
+      rememberBirthDate(birthDate);
       const res = await signUp(email, password, {
         preferredName: name.trim(),
         userRole,
@@ -183,6 +195,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
 
       if (res.error) {
+        rememberBirthDate(null);
         setErrorMessage(res.error);
         setOfflineLocal(!!res.offline);
         setLoading(false);
@@ -603,7 +616,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             )}
 
             <p className={`text-[10px] text-center ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              Sessão segura salva no dispositivo. Seus dados e cadastros abrem sincronizados em qualquer tela ou aparelho.
+              Conta própria só a partir de 18 anos. Sessão segura salva no dispositivo. Seus dados e cadastros abrem sincronizados em qualquer tela ou aparelho.
             </p>
           </div>
 
@@ -747,9 +760,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <span className="flex items-center gap-1">
                       <Calendar className="w-3.5 h-3.5 text-teal-500" /> Data de Nascimento
                     </span>
-                    <span className="text-[10px] font-bold text-teal-400 bg-teal-950/80 px-1.5 py-0.5 rounded border border-teal-800">
-                      {getAgeCategory(birthDate)} ({calculateAge(birthDate) !== null ? `${calculateAge(birthDate)} anos` : "N/A"})
-                    </span>
                   </label>
                   <input
                     type="date"
@@ -760,6 +770,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       isDark ? "bg-slate-950 border-slate-800 text-slate-100" : "bg-slate-50 border-slate-300 text-slate-900"
                     }`}
                   />
+                  <p className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                    Só para conferir se você tem 18 anos ou mais. Não fica guardada no servidor.
+                  </p>
                 </div>
 
                 <div className="space-y-1">

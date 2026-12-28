@@ -5,7 +5,7 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(), email TEXT,
-  raw_user_meta_data JSONB DEFAULT '{}', created_at TIMESTAMPTZ DEFAULT now()
+  raw_user_meta_data JSONB DEFAULT '{}', created_at TIMESTAMPTZ DEFAULT now(), last_sign_in_at TIMESTAMPTZ
 );
 CREATE FUNCTION auth.uid() RETURNS UUID LANGUAGE sql STABLE AS
   $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;

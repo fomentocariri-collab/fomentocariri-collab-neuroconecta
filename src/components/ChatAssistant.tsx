@@ -8,6 +8,7 @@ import { chatTextToPlain } from "../lib/chatText";
 import { ChatText } from "./ChatText";
 import { ChatMenu, ChatMenuItem } from "./ChatMenu";
 import { UserProfile, ChatMessage, FocusArea, DiagnosisStatus } from "../types";
+import { messagesForAi } from "../lib/chatHistory";
 import { ASSISTANT_NAME, failureNotice } from "../lib/assistant";
 
 interface ChatAssistantProps {
@@ -458,7 +459,7 @@ Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de men
         method: "POST",
         headers: await authHeaders(),
         body: JSON.stringify({
-          messages: newMessages.map((m) => ({ role: m.role, content: m.content })),
+          messages: messagesForAi(newMessages),
           interactionRole,
         }),
       });
@@ -797,6 +798,9 @@ Escreva do seu jeito ou abra **Sugestões**, na lâmpada ao lado do campo de men
             <Send className="w-5 h-5" />
           </button>
         </div>
+        <p className={`pt-1.5 text-xs text-center ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+          A conversa vai para um serviço de IA do Google. Não escreva nomes, documentos nem dados de saúde de ninguém.
+        </p>
       </form>
     </div>
   );
