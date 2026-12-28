@@ -57,7 +57,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   // Fecha o modal e conclui login automaticamente assim que a sessão é confirmada (seja por senha, popup OAuth ou PKCE)
   useEffect(() => {
-    if (currentUser && !currentUser.isGuest) {
+   if (isOpen && currentUser && !currentUser.isGuest) {
       setGoogleLoading(false);
       setSuccessMessage(`Conectado com sucesso como ${currentUser.preferredName || currentUser.email}!`);
       const timer = setTimeout(() => {
