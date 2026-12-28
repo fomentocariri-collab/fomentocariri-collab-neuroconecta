@@ -89,6 +89,8 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   timestamp: string;
+  /** Por que a IA não respondeu. Presente só quando o conteúdo é uma resposta pronta. */
+  notice?: string;
 }
 
 export interface Question {

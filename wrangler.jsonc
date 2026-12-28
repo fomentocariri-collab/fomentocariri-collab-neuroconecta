@@ -20,6 +20,8 @@
     { "name": "CHAT_LIMITER", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } },
     { "name": "DIAGNOSTIC_LIMITER", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } }
   ],
+  // Sem isto, cada publicação apaga as variáveis que foram cadastradas no painel com o tipo Texto.
+  "keep_vars": true,
   "observability": { "enabled": true },
   "preview_urls": true,
   // Branches que não são a principal. Use aqui um projeto Supabase só de testes, nunca o de produção.

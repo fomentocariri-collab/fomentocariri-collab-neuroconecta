@@ -421,6 +421,7 @@ Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento
     setIsLoading(true);
 
     let replyText = "";
+    let notice: string | undefined = "A IA não respondeu agora.";
 
     try {
       const response = await fetch("/api/chat", {
@@ -436,7 +437,12 @@ Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento
         const data = await response.json();
         if (data && data.reply) {
           replyText = data.reply;
+          if (data.source === "ai") notice = undefined;
         }
+      } else if (response.status === 401) {
+        notice = "Entre na sua conta para falar com a IA.";
+      } else if (response.status === 429) {
+        notice = "Foram muitas mensagens em pouco tempo. Aguarde um minuto.";
       }
     } catch (err) {
       console.warn("API de chat indisponível, utilizando resposta local inteligente:", err);
@@ -451,6 +457,7 @@ Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento
       id: `assistant-${Date.now()}`,
       role: "assistant",
       content: replyText,
+      notice,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     };
 
@@ -710,6 +717,14 @@ Selecione no menu acima o **Contexto do Apoio** mais adequado para o seu momento
                       </span>
                       <span className="text-[11px] text-slate-400">{turn.assistant.timestamp}</span>
                     </div>
+                    {turn.assistant.notice && (
+                      <div role="status" className={`flex items-start gap-2 text-xs sm:text-sm rounded-xl border px-3 py-2 ${
+                        isDark ? "bg-amber-950/40 border-amber-800 text-amber-200" : "bg-amber-50 border-amber-300 text-amber-900"
+                      }`}>
+                        <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{turn.assistant.notice} O texto abaixo é uma resposta pronta do app, não da IA.</span>
+                      </div>
+                    )}
                     <div className={`text-sm sm:text-base leading-relaxed font-sans ${
                       isDark ? "text-slate-200" : "text-slate-800"
                     }`}>

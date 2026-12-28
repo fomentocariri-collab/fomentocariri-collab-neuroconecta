@@ -55,12 +55,14 @@ export async function handleChat(request: Request, env: Env, actor: Actor): Prom
     for (const model of MODELS) {
       try {
         const reply = await askGemini(env.GEMINI_API_KEY, model, prompt);
-        if (reply) return json({ reply });
+        if (reply.trim()) return json({ reply, source: "ai" });
+        console.warn(`Modelo ${model} devolveu resposta vazia.`);
       } catch (err) {
         console.warn(`Tentativa com modelo ${model} falhou:`, err instanceof Error ? err.message : err);
       }
     }
   }
+  if (!env.GEMINI_API_KEY) console.warn("GEMINI_API_KEY ausente: o chat está usando só respostas prontas.");
   const lastUserMessage = messages.filter((m) => m.role === "user").at(-1)?.content ?? "";
-  return json({ reply: getFallbackAssistantReply(lastUserMessage, context) });
+  return json({ reply: getFallbackAssistantReply(lastUserMessage, context), source: "ready" });
 }

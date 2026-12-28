@@ -28,7 +28,7 @@ A chave secreta nunca entra neste arquivo nem no GitHub. Sem esses valores, o bu
 1. Em [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages), **Create application > GitHub**, e escolha o repositório.
 2. Nome do projeto: `neuroconecta` (precisa ser igual ao do `wrangler.jsonc`).
 3. Build command: `npm run build:cloudflare`. Deploy command: `npx wrangler deploy`.
-4. Depois do primeiro deploy, em **Settings > Variables and Secrets**, adicione como **Secret**:
+4. Depois do primeiro deploy, em **Settings > Variables and Secrets**, adicione como **Secret** (não como Texto: esse tipo fica visível no painel):
    - `SUPABASE_SERVICE_ROLE_KEY`: a chave secreta do Supabase.
    - `GEMINI_API_KEY`: opcional. Sem ela, o chat usa as respostas prontas.
 
@@ -41,7 +41,7 @@ No Supabase, em **Authentication > URL Configuration**, coloque o endereço do s
 
 ## 5. Conferir
 
-- `https://ENDERECO-DO-SITE/api/health` responde `"ok":true`.
+- `https://ENDERECO-DO-SITE/api/health` responde `"ok":true`, `"databaseKey":true` e `"aiKey":true`.
 - Entre com uma conta de teste, salve um registro no diário e recarregue a página.
 
 ## Desenvolvimento

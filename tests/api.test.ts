@@ -204,14 +204,16 @@ test("chat exige login, respeita o limite e não envia nome nem diagnóstico ao 
   });
   const ok = await call("ana", "POST", "/api/chat", body, {}, env);
   fake.mock.restore();
-  assert.deepEqual(ok.body, { reply: "Olá!" });
+  assert.deepEqual(ok.body, { reply: "Olá!", source: "ai" });
   assert.equal(sent.length, 2);
   assert.doesNotMatch(sent.join(), /Fulana|laudo_formal|chave|mensagem 29\b/);
   assert.match(sent[1], /mensagem 30\b/);
 
   const limited: Env = { CHAT_LIMITER: { limit: async () => ({ success: false }) } };
   assert.equal((await call("ana", "POST", "/api/chat", body, {}, limited)).status, 429);
-  assert.match((await call("ana", "POST", "/api/chat", body)).body.reply, /NeuroConecta/);
+  const ready = await call("ana", "POST", "/api/chat", body);
+  assert.match(ready.body.reply, /NeuroConecta/);
+  assert.equal(ready.body.source, "ready");
 });
 
 test("sem Supabase configurado, a API responde 503 e o diagnóstico avisa", async () => {
